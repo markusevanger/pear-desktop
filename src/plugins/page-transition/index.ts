@@ -19,7 +19,6 @@ const HEADERS =
   'ytmusic-responsive-header-renderer, ytmusic-detail-header-renderer, ytmusic-immersive-header-renderer, ytmusic-visual-header-renderer';
 const LIFT_MS = 120;
 const MORPH_MS = 420;
-const PAGE_MS = 320;
 const GIVE_UP_MS = 3000;
 const CLICK_MAX_AGE_MS = 1500;
 // Keep the flying copy over the real cover at most this long while the real one loads.
@@ -70,16 +69,50 @@ const visiblePage = () =>
 const headerImages = (root: ParentNode) =>
   [...root.querySelectorAll<HTMLImageElement>(`:is(${HEADERS}) img`)];
 
-// Animate the page's children, never the page element: a transform on it makes it the
-// containing block for themes' `position: fixed` backgrounds (#browse-page::before),
-// which then shrink with it and show up as a grey box.
-const animateChildren = (page: HTMLElement, from: Keyframe) => {
-  for (const child of page.children) {
-    child.animate(
-      [{ transformOrigin: '50% 0', ...from }, { opacity: 1, transform: 'none', transformOrigin: '50% 0' }],
-      { duration: PAGE_MS, easing: EASE_GEORG, fill: 'backwards' },
-    );
-  }
+// Staggered entrance, played once per navigation from here (not from theme CSS): CSS
+// animations replay whenever YTM re-inserts or re-shows an element, and YTM sometimes renders
+// a page twice, which made entrances play twice. Only what's on screen is animated.
+// Never animates the page element itself: a transform on it makes it the containing block
+// for themes' `position: fixed` backgrounds (#browse-page::before) -> grey box.
+const SHELVES = 'ytmusic-section-list-renderer > #contents > *';
+const ITEMS =
+  ':is(ytmusic-carousel #items, ytmusic-grid-renderer #items, ytmusic-playlist-shelf-renderer #contents, ytmusic-shelf-renderer #contents) > *';
+const HEADER_TEXT = `:is(${HEADERS}) :is(.title, .strapline, .subtitle, .second-subtitle, .facepile-container, .description, yt-description-preview-view-model, .action-buttons, .buttons, #action-buttons)`;
+const ENTER_MS = 500;
+const SHELF_STAGGER = 90;
+const ITEM_STAGGER = 40;
+const MAX_SHELVES = 8;
+const MAX_ITEMS = 16;
+
+const onScreen = (el: Element) => {
+  const r = el.getBoundingClientRect();
+  return r.bottom > 0 && r.top < innerHeight && r.width > 0;
+};
+
+const rise = (el: Element, delay: number, tilt = 0) =>
+  el.animate(
+    [
+      { opacity: 0, transform: `translateY(18px) scale(0.97) rotate(${tilt}deg)` },
+      { opacity: 1, transform: 'none' },
+    ],
+    { duration: ENTER_MS, delay, easing: EASE_GEORG, fill: 'backwards' },
+  );
+
+const staggerIn = (page: HTMLElement) => {
+  page.querySelectorAll(HEADER_TEXT).forEach((el, i) => {
+    if (onScreen(el)) rise(el, 60 + i * 60);
+  });
+  const shelves = [...page.querySelectorAll(SHELVES)].filter(onScreen);
+  shelves.forEach((shelf, s) => {
+    const shelfDelay = Math.min(s, MAX_SHELVES) * SHELF_STAGGER;
+    const items = [...shelf.querySelectorAll(ITEMS)].filter(onScreen);
+    if (!items.length) return void rise(shelf, shelfDelay);
+    items.forEach((item, i) => {
+      // Cards (not rows) come in slightly crooked, alternating, then straighten.
+      const tilt = item.localName === 'ytmusic-two-row-item-renderer' ? (i % 2 ? 0.8 : -0.8) : 0;
+      rise(item, shelfDelay + Math.min(i, MAX_ITEMS) * ITEM_STAGGER, tilt);
+    });
+  });
 };
 
 const place = (el: HTMLElement, r: { left: number; top: number; width: number; height: number }) => {
@@ -175,7 +208,7 @@ const fly = (page: HTMLElement, target: HTMLImageElement) => {
   target.closest(HEADERS)?.getAnimations({ subtree: true }).forEach((a) => a.finish());
   target.style.visibility = 'hidden';
   delete document.documentElement.dataset.pageTransition;
-  animateChildren(page, { opacity: 0 });
+  staggerIn(page);
 
   ghost.getAnimations().forEach((a) => a.cancel());
   const from = ghost.getBoundingClientRect();
@@ -230,7 +263,7 @@ const playPlain = () => {
   clearTimeout(state.giveUp);
   requestAnimationFrame(() => {
     const page = visiblePage();
-    if (page) animateChildren(page, { opacity: 0, transform: 'translateY(24px) scale(0.98)' });
+    if (page) staggerIn(page);
   });
 };
 
