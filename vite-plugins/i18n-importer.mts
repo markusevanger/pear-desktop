@@ -14,7 +14,9 @@ const globalProject = new Project({
 
 export const i18nImporter = () => {
   const srcPath = resolve(__dirname, '..', 'src');
-  const plugins = globSync(['src/i18n/resources/*.json']).map((path) => {
+  // Fork: only ship English (the fallback) and Norwegian. All 69 languages are
+  // inlined into the injected renderer script (~1.9 MB parsed on every launch).
+  const plugins = globSync(['src/i18n/resources/{en,nb}.json']).map((path) => {
     const nameWithExt = basename(path);
     const name = nameWithExt.replace(extname(nameWithExt), '');
 
