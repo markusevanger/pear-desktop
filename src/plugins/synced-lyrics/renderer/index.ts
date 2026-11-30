@@ -4,7 +4,7 @@ import { waitForElement } from '@/utils/wait-for-element';
 import { disposeReactiveRoot } from './reactive-root';
 import { setConfig, setCurrentTime } from './renderer';
 import { fetchLyrics } from './store';
-import { selectors, tabStates } from './utils';
+import { selectors, setRomanizeBackend, tabStates } from './utils';
 
 import type { SyncedLyricsPluginConfig } from '../types';
 import type { SongInfo } from '@/providers/song-info';
@@ -77,6 +77,7 @@ export const renderer = createRenderer<
 
   async start(ctx: RendererContext<SyncedLyricsPluginConfig>) {
     netFetch = ctx.ipc.invoke.bind(ctx.ipc, 'synced-lyrics:fetch');
+    setRomanizeBackend(ctx.ipc.invoke.bind(ctx.ipc));
 
     setConfig(await ctx.getConfig());
 
