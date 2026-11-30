@@ -238,3 +238,37 @@ export const frameAt = (cumulative: number[], position: number) => {
   }
   return lo;
 };
+
+/**
+ * Step-on-the-beat timing for one loop. `stepTimes` are the loop-time fractions (0..1) where
+ * the dancer lands a step (detected offline from its bounce). Each step is snapped to the
+ * nearest whole beat of the loop's `span` beats (half-beat when the dancer has more steps
+ * than beats, e.g. a fast head-bob); time in between is stretched/squeezed so every step
+ * lands exactly on its beat. Returns a function from beat-within-loop (0..span)
+ * to loop-time fraction (0..1). With fewer than two usable steps it's a straight line.
+ */
+export const stepWarp = (stepTimes: number[], span: number) => {
+  const knots: [beat: number, time: number][] = [];
+  const grid = stepTimes.length > span ? 0.5 : 1;
+  for (const t of [...stepTimes].sort((a, b) => a - b)) {
+    const beat = (Math.round((t * span) / grid) * grid) % span;
+    if (!knots.some(([b]) => b === beat)) knots.push([beat, t]);
+  }
+  knots.sort((a, b) => a[0] - b[0]);
+  if (knots.length < 2) return (beat: number) => beat / span;
+  // Close the loop: the first knot again, one loop later.
+  const ring = [...knots, [knots[0][0] + span, knots[0][1] + 1] as [number, number]];
+  return (beat: number) => {
+    let u = beat % span;
+    if (u < ring[0][0]) u += span; // before the first step: part of the wrap segment
+    for (let i = 0; i < ring.length - 1; i++) {
+      const [b0, t0] = ring[i];
+      const [b1, t1] = ring[i + 1];
+      if (u >= b0 && u <= b1) {
+        const tt = t0 + ((u - b0) / (b1 - b0)) * (t1 - t0);
+        return tt - Math.floor(tt);
+      }
+    }
+    return u / span; // unreachable in practice
+  };
+};

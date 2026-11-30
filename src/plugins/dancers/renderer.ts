@@ -1,6 +1,6 @@
 import { createRenderer } from '@/utils';
 
-import { BeatTracker, beatsPerLoop, frameAt, nextState, TempoLock, type DanceState } from './beat';
+import { BeatTracker, beatsPerLoop, frameAt, nextState, stepWarp, TempoLock, type DanceState } from './beat';
 
 import type { DancerManifest, DancersConfig } from './types';
 import type { RendererContext } from '@/types/contexts';
@@ -21,6 +21,9 @@ type Dancer = {
   frame: number;
   /** Position in the dance, in loops (fractional). Integers are the rest pose (frame 0). */
   position: number;
+  /** Loop-time fractions where steps land; warp rebuilt when the loop's beat span changes. */
+  stepTimes: number[];
+  warp: { span: number; at: (beat: number) => number } | null;
   loaded: boolean;
   url: string | null;
 };
@@ -79,13 +82,17 @@ const syncDancers = async () => {
     el.title = manifest.name;
     makeDraggable(el, manifest.name);
     stage().append(el);
+    const cumulative = delays.map((d) => (acc += d) / total);
     state.dancers.set(manifest.name, {
       manifest,
       el,
-      cumulative: delays.map((d) => (acc += d) / total),
+      cumulative,
       loopSeconds: total / 100,
       frame: -1,
       position: 0,
+      // A step frame's start time within the loop (the moment the foot lands).
+      stepTimes: (manifest.steps ?? []).map((f) => (f > 0 ? cumulative[f - 1] : 0)),
+      warp: null,
       loaded: false,
       url: null,
     });
@@ -221,13 +228,16 @@ const tick = (now: number) => {
   el.dataset.level = state.tracker.level.toFixed(2);
   el.dataset.periodicity = state.tracker.periodicity.toFixed(2);
 
-  // One shared beat count for the whole group: every loop starts on the same downbeats
-  // (loop lengths are powers of two, so they keep coinciding). It runs at the locked song
+  // One shared beat count for the whole group; each dancer's detected steps are snapped to its
+  // beats (stepWarp), so everyone lands their steps on the same beats. It runs at the locked song
   // tempo, or a neutral 120 BPM until the tempo locks, and stands still when resting/paused.
   const groupBpm = state.songBpm ?? NEUTRAL_BPM;
   if (state.dance === 'dancing') state.groupBeats += (groupBpm / 60) * dt;
   for (const dancer of state.dancers.values()) {
-    dancer.position = state.groupBeats / beatsPerLoop(dancer.loopSeconds, groupBpm);
+    // Steps land on the shared beats: beat-within-loop -> loop time via the step warp.
+    const span = beatsPerLoop(dancer.loopSeconds, groupBpm);
+    if (dancer.warp?.span !== span) dancer.warp = { span, at: stepWarp(dancer.stepTimes, span) };
+    dancer.position = Math.floor(state.groupBeats / span) + dancer.warp.at(state.groupBeats % span);
     showFrame(dancer);
   }
 

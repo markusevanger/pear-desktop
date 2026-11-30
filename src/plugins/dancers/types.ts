@@ -18,4 +18,6 @@ export type DancerManifest = {
   frameHeight: number;
   /** Per-frame delay from the source GIF, in centiseconds. */
   delaysCs: number[];
+  /** Frames where the dancer lands a step (body lowest), detected offline. Optional. */
+  steps?: number[];
 };
