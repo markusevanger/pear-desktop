@@ -30,7 +30,25 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
        z-index: 4;
        pointer-events: none;
      }
-     .pear-dancer { background-repeat: no-repeat; image-rendering: auto; }
+     /* Floor, after FL Studio's Fruity Dance "Reflect": a faint mirror image fading out
+        right under the feet, plus a soft pool of light to stand on (a dark shadow is
+        invisible on the black theme, so the "shadow" is a lit floor spot instead). */
+     .pear-dancer {
+       position: relative;
+       background-repeat: no-repeat;
+       image-rendering: auto;
+       -webkit-box-reflect: below 0 linear-gradient(transparent 78%, rgba(255, 255, 255, 0.16));
+     }
+     .pear-dancer::after {
+       content: '';
+       position: absolute;
+       left: 6%;
+       right: 6%;
+       bottom: -4px;
+       height: 10px;
+       border-radius: 50%;
+       background: radial-gradient(closest-side, rgba(255, 255, 255, 0.14), transparent);
+     }
      ytmusic-app-layout[player-page-open] ~ .pear-dancers,
      body:has(ytmusic-app-layout[player-fullscreened]) .pear-dancers { display: none; }`,
   ],
