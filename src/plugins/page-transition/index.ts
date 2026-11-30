@@ -18,7 +18,7 @@ const NOT_OPENING =
 const HEADERS =
   'ytmusic-responsive-header-renderer, ytmusic-detail-header-renderer, ytmusic-immersive-header-renderer, ytmusic-visual-header-renderer';
 const LIFT_MS = 120;
-const MORPH_MS = 420;
+const MORPH_MS = 340;
 const GIVE_UP_MS = 3000;
 const CLICK_MAX_AGE_MS = 1500;
 // Keep the flying copy over the real cover at most this long while the real one loads.
@@ -78,11 +78,12 @@ const SHELVES = 'ytmusic-section-list-renderer > #contents > *';
 const ITEMS =
   ':is(ytmusic-carousel #items, ytmusic-grid-renderer #items, ytmusic-playlist-shelf-renderer #contents, ytmusic-shelf-renderer #contents) > *';
 const HEADER_TEXT = `:is(${HEADERS}) :is(.title, .strapline, .subtitle, .second-subtitle, .facepile-container, .description, yt-description-preview-view-model, .action-buttons, .buttons, #action-buttons)`;
-const ENTER_MS = 500;
-const SHELF_STAGGER = 90;
-const ITEM_STAGGER = 40;
-const MAX_SHELVES = 8;
-const MAX_ITEMS = 16;
+// Snappy: the last on-screen item starts at most ~0.4s in, everything done by ~0.75s.
+const ENTER_MS = 360;
+const SHELF_STAGGER = 50;
+const ITEM_STAGGER = 24;
+const MAX_SHELVES = 5;
+const MAX_ITEMS = 8;
 
 const onScreen = (el: Element) => {
   const r = el.getBoundingClientRect();
@@ -100,7 +101,7 @@ const rise = (el: Element, delay: number, tilt = 0) =>
 
 const staggerIn = (page: HTMLElement) => {
   page.querySelectorAll(HEADER_TEXT).forEach((el, i) => {
-    if (onScreen(el)) rise(el, 60 + i * 60);
+    if (onScreen(el)) rise(el, 40 + i * 35);
   });
   const shelves = [...page.querySelectorAll(SHELVES)].filter(onScreen);
   shelves.forEach((shelf, s) => {

@@ -784,16 +784,6 @@ ytmusic-player-bar[shuffle-on] .shuffle yt-icon .yt-icon-shape,
 ytmusic-player-controls[shuffle-on] .expand-shuffle yt-icon .yt-icon-shape {
   color: var(--accent-icon);
 }
-ytmusic-player-bar:has(.volume-slider[value='0'])
-  .volume
-  yt-icon
-  .yt-icon-shape,
-ytmusic-player-bar:has(.volume-slider[value='0'])
-  .expand-volume
-  yt-icon
-  .yt-icon-shape {
-  color: var(--accent-icon);
-}
 /* Hide Expand Button When Expanded */
 ytmusic-player-bar:has(ytmusic-player-expanding-menu[aria-hidden='false']) {
   .right-controls.ytmusic-player-bar .expand-button.ytmusic-player-bar,
@@ -872,7 +862,7 @@ ytmusic-app-layout::after {
   opacity: 0;
   z-index: 2;
 }
-ytmusic-app-layout:has(ytmusic-search-box[opened])::after {
+html[data-search-open] ytmusic-app-layout::after {
   opacity: 1;
 }
 ytmusic-search-box[opened] #suggestion-list {
@@ -944,11 +934,11 @@ ytmusic-app-layout:not(
 }
 ytmusic-player-page[mini-player-enabled][player-page-open]
   #player.ytmusic-player-page {
-  animation: mp-grow 0.75s cubic-bezier(0.3, 0.6, 0.5, 1) !important;
+  animation: mp-grow var(--anim-player-page-duration) cubic-bezier(0.3, 0.6, 0.5, 1) !important;
 }
 ytmusic-player-page[mini-player-enabled]:not([player-page-open])
   #player.ytmusic-player-page {
-  animation: mp-shrink 1s cubic-bezier(0.5, 0.6, 0.5, 1) !important;
+  animation: mp-shrink var(--anim-player-page-duration) cubic-bezier(0.5, 0.6, 0.5, 1) !important;
 }
 @keyframes open-playerpage {
   0% {
@@ -1748,7 +1738,7 @@ ytmusic-play-button-renderer[size='MUSIC_PLAY_BUTTON_SIZE_HUGE']:is(
   opacity: 1;
 }
 @media (max-width: 615px) {
-  ytmusic-nav-bar:has(ytmusic-search-box[opened], [has-query]) .ytmusic-logo {
+  html:is([data-search-open], [data-search-query]) ytmusic-nav-bar .ytmusic-logo {
     display: none;
   }
 }

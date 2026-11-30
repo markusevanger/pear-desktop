@@ -45,6 +45,28 @@ const state = {
   lastCheck: 0,
   colors: ['#fff', '#fff'] as [string, string],
   running: false,
+  // Canvas size in device px, kept by a ResizeObserver: reading clientWidth every frame
+  // forced a layout whenever YTM had touched the page since the last frame.
+  width: 0,
+  height: 0,
+  // Bin range per bar, rebuilt only when the bar count or the analyser changes.
+  bands: [] as [number, number][],
+  bandsKey: '',
+};
+
+let videoEl: HTMLVideoElement | null = null;
+const video = () => (videoEl?.isConnected ? videoEl : (videoEl = document.querySelector('video')));
+
+// Created lazily: plugin modules are also evaluated in the main process (no DOM there).
+let resizeObserver: ResizeObserver | null = null;
+const observeSize = (canvas: HTMLCanvasElement) => {
+  resizeObserver ??= new ResizeObserver((entries) => {
+    const entry = entries.at(-1);
+    const box = entry?.devicePixelContentBoxSize?.[0];
+    state.width = box ? box.inlineSize : Math.round((entry?.contentRect.width ?? 0) * devicePixelRatio);
+    state.height = box ? box.blockSize : Math.round((entry?.contentRect.height ?? 0) * devicePixelRatio);
+  });
+  resizeObserver.observe(canvas, { box: 'device-pixel-content-box' });
 };
 
 const readColor = (name: string, fallback: string) => {
@@ -77,6 +99,7 @@ const attach = () => {
   if (!state.canvas) {
     state.canvas = document.createElement('canvas');
     state.canvas.className = 'row-visualizer';
+    observeSize(state.canvas);
   }
   if (state.canvas.parentElement !== row) {
     detach();
@@ -99,7 +122,8 @@ const schedule = (idle: boolean) => {
 };
 
 const draw = (now: number) => {
-  if (now - state.lastCheck > 250) {
+  // Finding the playing row scans the whole page, so only twice a second.
+  if (now - state.lastCheck > 500) {
     state.lastCheck = now;
     if (!attach()) return schedule(true);
     state.colors = [
@@ -111,10 +135,7 @@ const draw = (now: number) => {
   const { analyser, bins, levels, canvas } = state;
   if (!analyser || !bins || !canvas?.isConnected) return schedule(true);
 
-  // Round: canvas.width truncates, so an unrounded size on fractional DPR
-  // would never match and reallocate the canvas every frame.
-  const width = Math.round(canvas.clientWidth * devicePixelRatio);
-  const height = Math.round(canvas.clientHeight * devicePixelRatio);
+  const { width, height } = state;
   const context = canvas.getContext('2d');
   if (!width || !height || !context) return schedule(true);
   if (canvas.width !== width || canvas.height !== height) {
@@ -123,7 +144,7 @@ const draw = (now: number) => {
   }
 
   // The <video> is the source of truth; queue items don't carry play-button-state.
-  const paused = document.querySelector('video')?.paused ?? true;
+  const paused = video()?.paused ?? true;
   analyser.getByteFrequencyData(bins);
   context.clearRect(0, 0, width, height);
 
@@ -141,15 +162,20 @@ const draw = (now: number) => {
   const segments = Math.floor((height * MAX_HEIGHT) / segStep);
 
   // Log-spaced bands from LOW_HZ to HIGH_HZ, louder top end tilted up so it isn't dead.
-  const nyquist = analyser.context.sampleRate / 2;
-  const binHz = nyquist / bins.length;
+  const binHz = analyser.context.sampleRate / 2 / bins.length;
+  const key = `${count}/${binHz}`;
+  if (state.bandsKey !== key) {
+    state.bandsKey = key;
+    state.bands = Array.from({ length: count }, (_, i) => {
+      const lo = Math.floor((LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / count)) / binHz);
+      const hi = Math.floor((LOW_HZ * (HIGH_HZ / LOW_HZ) ** ((i + 1) / count)) / binHz);
+      return [lo, Math.max(lo, hi)];
+    });
+  }
   for (let i = 0; i < count; i++) {
-    const lo = LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / count);
-    const hi = LOW_HZ * (HIGH_HZ / LOW_HZ) ** ((i + 1) / count);
+    const [lo, hi] = state.bands[i];
     let max = 0;
-    for (let b = Math.floor(lo / binHz); b <= Math.max(Math.floor(lo / binHz), Math.floor(hi / binHz)); b++) {
-      max = Math.max(max, bins[b] ?? 0);
-    }
+    for (let b = lo; b <= hi; b++) max = Math.max(max, bins[b] ?? 0);
     raw[i] = paused ? 0 : Math.min(1, (max / 255) ** 1.6 * (1 + 0.8 * (i / count)));
   }
   // Monstercat: each bar is at least its neighbours' value falling off by 1.5x per step.
@@ -258,6 +284,8 @@ export default createPlugin({
 
     stop() {
       state.running = false;
+      resizeObserver?.disconnect();
+      resizeObserver = null;
       document.removeEventListener('peard:audio-can-play', onAudioCanPlay);
       schedule(false);
       detach();

@@ -2,6 +2,7 @@ import { t } from '@/i18n';
 import { createPlugin } from '@/utils';
 
 import { injectCpuTamer } from './scripts/cpu-tamer';
+import { injectLayoutThrashFixes } from './scripts/layout-thrash';
 import { injectRm3 } from './scripts/rm3';
 
 export default createPlugin({
@@ -15,5 +16,6 @@ export default createPlugin({
   renderer() {
     injectRm3();
     injectCpuTamer();
+    injectLayoutThrashFixes();
   },
 });

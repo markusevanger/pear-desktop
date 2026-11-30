@@ -259,7 +259,7 @@ ytmusic-nav-bar ytmusic-search-box #suggestion-list {
 }
 
 /* ---------- Hide hamburger + logo while searching (they render over the query text) ---------- */
-ytmusic-nav-bar:has(ytmusic-search-box[opened], [has-query]) .left-content > :is(yt-icon-button, tp-yt-paper-icon-button, ytmusic-logo, .ytmusic-logo) {
+html:is([data-search-open], [data-search-query]) ytmusic-nav-bar .left-content > :is(yt-icon-button, tp-yt-paper-icon-button, ytmusic-logo, .ytmusic-logo) {
   visibility: hidden;
 }
 
