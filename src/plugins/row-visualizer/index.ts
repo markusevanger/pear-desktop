@@ -12,6 +12,11 @@ const ROW_SELECTOR = [
 ].join(', ');
 const HOST_CLASS = 'row-visualizer-host';
 const IDLE_POLL_MS = 500;
+// Calm look: bars stay off the cover/title and low, so the row reads as a row, not a pattern.
+const MAX_HEIGHT = 0.45; // share of the row height
+const BAR_ALPHA = 0.35;
+const FADE_FROM = 0.3; // share of the row width where bars start fading in
+const FADE_TO = 0.55; // ... and are fully visible
 // Look (CSS px): 4px bars with 2px gaps, cut into 3px blocks with 1px gaps.
 const BAR_W = 4;
 const BAR_GAP = 2;
@@ -132,7 +137,8 @@ const draw = (now: number) => {
   const segStep = segH + SEG_GAP * px;
   const count = Math.min(MAX_BARS, Math.floor((width + BAR_GAP * px) / step));
   const offset = Math.floor((width - (count * step - BAR_GAP * px)) / 2);
-  const segments = Math.floor(height / segStep);
+  // Calm: a strip along the bottom (at most 45% of the row), not the full height.
+  const segments = Math.floor((height * MAX_HEIGHT) / segStep);
 
   // Log-spaced bands from LOW_HZ to HIGH_HZ, louder top end tilted up so it isn't dead.
   const nyquist = analyser.context.sampleRate / 2;
@@ -170,7 +176,7 @@ const draw = (now: number) => {
   gradient.addColorStop(0, state.colors[0]);
   gradient.addColorStop(1, state.colors[1]);
   context.fillStyle = gradient;
-  context.globalAlpha = 0.6;
+  context.globalAlpha = BAR_ALPHA;
   for (let i = 0; i < count; i++) {
     const lit = Math.round(levels[i] * segments);
     if (lit) context.fillRect(offset + i * step, height - lit * segStep, barW, lit * segStep);
@@ -190,6 +196,17 @@ const draw = (now: number) => {
     const cap = Math.round(peaks[i] * segments);
     if (cap) context.fillRect(offset + i * step, height - cap * segStep + SEG_GAP * px, barW, segH);
   }
+
+  // Keep the cover and title clean: fade everything in from the right.
+  const fade = context.createLinearGradient(0, 0, width, 0);
+  fade.addColorStop(0, 'rgba(0,0,0,0)');
+  fade.addColorStop(FADE_FROM, 'rgba(0,0,0,0)');
+  fade.addColorStop(FADE_TO, 'rgba(0,0,0,1)');
+  context.globalCompositeOperation = 'destination-in';
+  context.globalAlpha = 1;
+  context.fillStyle = fade;
+  context.fillRect(0, 0, width, height);
+  context.globalCompositeOperation = 'source-over';
 
   // Paused and settled: the frame is final, so stop animating until it plays again.
   schedule(paused && active < 0.01);

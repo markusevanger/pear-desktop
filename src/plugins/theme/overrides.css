@@ -165,7 +165,7 @@ ytmusic-player-queue-item[selected] {
   &::before {
     content: '';
     position: absolute;
-    inset: -6px -8px;
+    inset: 0 -8px; /* sides only: no vertical padding */
     z-index: -1;
     border-radius: 14px;
     background: linear-gradient(90deg,
@@ -174,6 +174,26 @@ ytmusic-player-queue-item[selected] {
     pointer-events: none;
   }
   & .title, & .title * { color: #fff !important; font-weight: 600 !important; }
+}
+/* Play/pause over the active row's cover. The base theme hides YTM's scrim (with a very
+   specific !important rule, hence the long selectors) and the button's ripple shows as a grey
+   disc, so the indicator blended into the artwork. Now: dark scrim, no disc, one white
+   indicator (equalizer bars while playing, play icon while paused). */
+:is(ytmusic-responsive-list-item-renderer, ytmusic-multi-row-list-item-renderer):is([play-button-state='playing'], [play-button-state='paused'])
+  ytmusic-item-thumbnail-overlay-renderer.thumbnail-overlay {
+  & ytmusic-background-overlay-renderer#background.ytmusic-item-thumbnail-overlay-renderer {
+    opacity: 1 !important;
+    background: rgba(0, 0, 0, 0.5) !important;
+  }
+  & ytmusic-play-button-renderer#play-button {
+    background: transparent !important;
+    & tp-yt-paper-ripple { display: none !important; }
+    &[state='playing'] yt-icon.icon { display: none !important; }
+    &[state='paused'] .equalizer-container { display: none !important; }
+  }
+  & :is(yt-icon.icon, .ytmusicEqualizerIndicatorBar) { color: #fff !important; }
+  /* The pixel icons are thin outlines: a soft dark glow keeps them readable on bright covers. */
+  & :is(yt-icon.icon, .equalizer-container) { filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.9)); }
 }
 
 /* ---------- Progress bar: thicker, grows on hover, cover gradient ---------- */
