@@ -4,8 +4,12 @@ import { createPlugin } from '@/utils';
 // Spectrum bars drawn behind the now-playing row in album/playlist/search lists.
 // Colors come from the album-color-theme palette vars (falls back to white).
 
-const ROW_SELECTOR =
-  'ytmusic-responsive-list-item-renderer:is([play-button-state="playing"], [play-button-state="paused"])';
+// Every list that can show the current track: album/playlist/search rows, the small
+// multi-row lists on home, and the player-page queue (which marks it as [selected]).
+const ROW_SELECTOR = [
+  ':is(ytmusic-responsive-list-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-player-queue-item):is([play-button-state="playing"], [play-button-state="paused"])',
+  'ytmusic-player-queue-item[selected]',
+].join(', ');
 const HOST_CLASS = 'row-visualizer-host';
 const BARS = 48;
 const IDLE_POLL_MS = 500;
@@ -40,7 +44,13 @@ const detach = () => {
 // so this re-checks a few times a second instead of trusting a single lookup.
 // Returns false when no row is playing.
 const attach = () => {
-  const row = document.querySelector<HTMLElement>(ROW_SELECTOR);
+  // With the player page open the queue is what's on screen; otherwise the page's list.
+  const rows = [...document.querySelectorAll<HTMLElement>(ROW_SELECTOR)].filter(
+    (r) => r.checkVisibility(),
+  );
+  const playerOpen = !!document.querySelector('ytmusic-app-layout[player-page-open]');
+  const isQueue = (r: HTMLElement) => r.tagName === 'YTMUSIC-PLAYER-QUEUE-ITEM';
+  const row = rows.find((r) => isQueue(r) === playerOpen) ?? rows[0];
   if (!row) {
     detach();
     return false;
@@ -93,8 +103,8 @@ const draw = (now: number) => {
     canvas.height = height;
   }
 
-  const paused =
-    canvas.parentElement?.getAttribute('play-button-state') === 'paused';
+  // The <video> is the source of truth; queue items don't carry play-button-state.
+  const paused = document.querySelector('video')?.paused ?? true;
   analyser.getByteFrequencyData(bins);
   context.clearRect(0, 0, width, height);
 
@@ -109,14 +119,18 @@ const draw = (now: number) => {
   const gap = 2 * devicePixelRatio;
   const barWidth = (width - gap * (BARS - 1)) / BARS;
   const usable = Math.floor(bins.length * 0.7);
+  // Fully rounded tops (radius = half the bar width), flat bottoms on the row edge.
   let peak = 0;
+  context.beginPath();
   for (let i = 0; i < BARS; i++) {
     const target = paused ? 0 : bins[Math.floor((i / BARS) * usable)] / 255;
     levels[i] += (target - levels[i]) * (target > levels[i] ? 0.5 : 0.12);
     peak = Math.max(peak, levels[i]);
     const barHeight = Math.max(levels[i] * height, devicePixelRatio);
-    context.fillRect(i * (barWidth + gap), height - barHeight, barWidth, barHeight);
+    const radius = Math.min(barWidth / 2, barHeight);
+    context.roundRect(i * (barWidth + gap), height - barHeight, barWidth, barHeight, [radius, radius, 0, 0]);
   }
+  context.fill();
 
   // Paused and settled: the frame is final, so stop animating until it plays again.
   schedule(paused && peak < 0.01);

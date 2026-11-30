@@ -593,6 +593,13 @@
       "description": "Makes the volume slider exponential so it's easier to select lower volumes.",
       "name": "Exponential Volume"
     },
+    "icon-names": {
+      "description": "Tags every icon with its name (data-icon attribute) so custom themes can restyle or replace icons",
+      "menu": {
+        "inventory": "Record icon names seen in the app (saved to this plugin's config)"
+      },
+      "name": "Icon Names For Themes"
+    },
     "in-app-menu": {
       "description": "Gives menu-bars a fancy, dark or album-color look",
       "menu": {
@@ -693,6 +700,10 @@
         "unpause-notification": "Show notification on unpause"
       },
       "name": "Notifications"
+    },
+    "page-transition": {
+      "description": "Smoothly zooms the page in when opening an album, artist, playlist or search",
+      "name": "Page Transition"
     },
     "performance-improvement": {
       "description": "Improve performance by enabling experimental scripts",
