@@ -2,16 +2,17 @@
 //
 // 1. Onsets: per frame, take the bass-band energy; its rise (spectral flux) above an
 //    adaptive threshold (mean + 1.5 std over ~0.7s) marks a kick.
-// 2. Tempo: gaps between onsets in the last 8s vote for a BPM (folded into 80-160);
-//    the winner is eased in so the tempo doesn't jump around.
+// 2. Tempo: gaps between onsets in the last 8s vote for a BPM, folded into 70-140 so
+//    laid-back songs (~70-90) keep their own tempo instead of being read at double time,
+//    and fast ones (>140) count in half time. The winner is eased in so it doesn't jump.
 // 3. Phase: a running beat count advances with the tempo and is nudged toward each kick,
 //    so it locks onto the music's downbeats (a simple phase-locked loop).
 
 const FLUX_WINDOW = 43; // frames (~0.7s at 60fps)
 const MIN_ONSET_GAP = 0.25; // s
 const ONSET_HISTORY = 8; // s
-const BPM_MIN = 80;
-const BPM_MAX = 160;
+const BPM_MIN = 70;
+const BPM_MAX = 140;
 const PHASE_PULL = 0.18; // how hard each kick nudges the beat clock
 const TEMPO_EASE = 0.25;
 
@@ -88,10 +89,14 @@ export class BeatTracker {
   }
 }
 
-/** How many beats one loop of a dancer should span: the power of two closest to its natural pace. */
+/**
+ * How many beats one loop of a dancer should span (1, 2, 4 or 8). Rounds toward slower: a
+ * dancer never moves more than ~1.2x its natural speed; if keeping up would be faster than
+ * that, it spans twice the beats instead (half-time dancing on fast songs).
+ */
 export const beatsPerLoop = (loopSeconds: number, bpm: number) => {
-  const natural = loopSeconds / (60 / bpm);
-  const exponent = Math.round(Math.log2(Math.max(natural, 0.5)));
+  const natural = loopSeconds / (60 / bpm); // beats the loop lasts at its own speed
+  const exponent = Math.ceil(Math.log2(Math.max(natural, 0.5)) - 0.3);
   return 2 ** Math.min(3, Math.max(0, exponent));
 };
 
