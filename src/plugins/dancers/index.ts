@@ -39,6 +39,29 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
        image-rendering: auto;
        -webkit-box-reflect: below 0 linear-gradient(transparent 78%, rgba(255, 255, 255, 0.16));
      }
+     /* Paused: dancers finish their move, settle on the rest pose, grey out and snooze. */
+     .pear-dancer { transition: filter 400ms ease, opacity 400ms ease; }
+     .pear-dancers[data-state='paused'] .pear-dancer {
+       filter: grayscale(0.85) brightness(0.7);
+       opacity: 0.85;
+     }
+     .pear-dancers[data-state='paused'] .pear-dancer::before {
+       content: 'z';
+       position: absolute;
+       top: 2px;
+       right: 12%;
+       font: 700 12px/1 ui-monospace, monospace;
+       color: rgba(255, 255, 255, 0.75);
+       text-shadow: 7px -8px 0 rgba(255, 255, 255, 0.45);
+       animation: pear-dancer-zz 2.4s steps(8, jump-none) infinite;
+     }
+     .pear-dancers[data-state='paused'] .pear-dancer:nth-child(2n)::before { animation-delay: -0.8s; }
+     .pear-dancers[data-state='paused'] .pear-dancer:nth-child(3n)::before { animation-delay: -1.6s; }
+     @keyframes pear-dancer-zz {
+       0% { transform: translate(0, 8px); opacity: 0; }
+       25% { opacity: 1; }
+       100% { transform: translate(8px, -16px); opacity: 0; }
+     }
      .pear-dancer::after {
        content: '';
        position: absolute;

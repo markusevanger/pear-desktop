@@ -1,6 +1,6 @@
 import { createRenderer } from '@/utils';
 
-import { BeatTracker, beatsPerLoop, frameAt } from './beat';
+import { BeatTracker, beatsPerLoop, frameAt, nextState, TempoLock, type DanceState } from './beat';
 
 import type { DancerManifest, DancersConfig } from './types';
 import type { RendererContext } from '@/types/contexts';
@@ -19,6 +19,8 @@ type Dancer = {
   cumulative: number[]; // end of each frame within the loop, 0..1
   loopSeconds: number;
   frame: number;
+  /** Position in the dance, in loops (fractional). Integers are the rest pose (frame 0). */
+  position: number;
   loaded: boolean;
   url: string | null;
 };
@@ -31,10 +33,16 @@ const state = {
   stage: null as HTMLElement | null,
   analyser: null as AnalyserNode | null,
   source: null as MediaElementAudioSourceNode | null,
-  bins: null as Uint8Array<ArrayBuffer> | null,
+  bins: null as Float32Array<ArrayBuffer> | null,
   tracker: new BeatTracker(),
   frame: 0,
   idle: 0,
+  dance: 'resting' as DanceState,
+  songBpm: null as number | null,
+  silentSince: 0,
+  tempoLock: new TempoLock(),
+  lastSrc: '',
+  lastTick: 0,
   running: false,
 };
 
@@ -75,6 +83,7 @@ const syncDancers = async () => {
       cumulative: delays.map((d) => (acc += d) / total),
       loopSeconds: total / 100,
       frame: -1,
+      position: 0,
       loaded: false,
       url: null,
     });
@@ -106,39 +115,80 @@ const loadSheet = async (dancer: Dancer) => {
   dancer.el.style.backgroundImage = `url("${dancer.url}")`;
 };
 
+// Bass energy as linear power. The analyser's byte/dB data is log-compressed: over sustained
+// bass a kick only nudges it ~10%, which drowns kicks. In linear power a kick is a big jump.
 const bassEnergy = () => {
   const { analyser, bins } = state;
   if (!analyser || !bins) return 0;
-  analyser.getByteFrequencyData(bins);
+  analyser.getFloatFrequencyData(bins);
   const binHz = analyser.context.sampleRate / 2 / bins.length;
   let sum = 0;
-  for (let b = Math.floor(BASS_LOW_HZ / binHz); b <= Math.ceil(BASS_HIGH_HZ / binHz); b++) sum += bins[b];
+  for (let b = Math.floor(BASS_LOW_HZ / binHz); b <= Math.ceil(BASS_HIGH_HZ / binHz); b++) {
+    sum += 10 ** (bins[b] / 10); // dB -> power
+  }
   return sum;
 };
 
+// Speed is constant: the dancer's own pace until TempoLock locks the song's tempo, then the
+// song's, switched instantly (and again only if the song noticeably changes tempo). No
+// nudging onto the beat and no catch-up moves: any of those reads as speeding up/slowing down.
+// Short quiet moments keep dancing; only this much continuous silence makes them rest.
+const REST_AFTER_SILENCE_MS = 1500;
+
+const showFrame = (dancer: Dancer) => {
+  const frame = frameAt(dancer.cumulative, dancer.position);
+  if (frame === dancer.frame) return;
+  dancer.frame = frame;
+  const m = dancer.manifest;
+  const scale = (state.config?.size ?? 80) / m.frameHeight;
+  const x = (frame % m.cols) * m.frameWidth * scale;
+  const y = Math.floor(frame / m.cols) * m.frameHeight * scale;
+  dancer.el.style.backgroundPosition = `-${x}px -${y}px`;
+};
+
+// Each dancer keeps its own position and only changes speed (and gets nudged onto the beat),
+// so switching between states never makes it jump frames.
+//   dancing   music playing: one constant speed per song (TempoLock), switched instantly
+//   resting   1.5s+ of silence: holds its current frame
+//   paused    holds its current frame, plus the paused look (CSS: dimmed, "z z")
 const tick = (now: number) => {
   state.frame = 0;
   if (!state.running) return;
+  const dt = state.lastTick ? Math.min(0.1, (now - state.lastTick) / 1000) : 0;
+  state.lastTick = now;
   const playing = !!video() && !video()!.paused;
-  state.tracker.update(now / 1000, bassEnergy(), playing);
+  state.tracker.update(now / 1000, playing ? bassEnergy() : 0, playing);
+  // Silence only counts after it has lasted a while.
+  if (playing && state.tracker.silent) state.silentSince ||= now;
+  else state.silentSince = 0;
+  const longSilence = state.silentSince > 0 && now - state.silentSince > REST_AFTER_SILENCE_MS;
+  state.dance = nextState({ silent: longSilence }, playing);
+  if (playing) state.songBpm = state.tempoLock.update(now / 1000, state.tracker);
+  const el = stage();
+  el.dataset.state = state.dance;
+  // Live readout for inspecting/tuning: tempo, beat confidence, loudness.
+  el.dataset.bpm = String(Math.round(state.tracker.bpm));
+  el.dataset.songBpm = state.songBpm === null ? 'unlocked' : String(Math.round(state.songBpm));
+  el.dataset.confidence = state.tracker.confidence.toFixed(2);
+  el.dataset.level = state.tracker.level.toFixed(2);
+  el.dataset.periodicity = state.tracker.periodicity.toFixed(2);
+
+  for (const dancer of state.dancers.values()) {
+    if (playing && !dancer.loaded) void loadSheet(dancer);
+    if (state.dance === 'dancing') {
+      const span = state.songBpm ? beatsPerLoop(dancer.loopSeconds, state.songBpm) : 0;
+      const speed = span ? state.songBpm! / 60 / span : 1 / dancer.loopSeconds;
+      dancer.position += speed * dt;
+    }
+    // resting / paused: hold the current frame (pause look comes from CSS).
+    showFrame(dancer);
+  }
 
   if (playing) {
-    for (const dancer of state.dancers.values()) {
-      if (!dancer.loaded) void loadSheet(dancer);
-      // One loop spans 1/2/4/8 beats (closest to the GIF's own pace); frames follow the beat.
-      const span = beatsPerLoop(dancer.loopSeconds, state.tracker.bpm);
-      const frame = frameAt(dancer.cumulative, state.tracker.beats / span);
-      if (frame === dancer.frame) continue;
-      dancer.frame = frame;
-      const m = dancer.manifest;
-      const scale = (state.config?.size ?? 80) / m.frameHeight;
-      const x = (frame % m.cols) * m.frameWidth * scale;
-      const y = Math.floor(frame / m.cols) * m.frameHeight * scale;
-      dancer.el.style.backgroundPosition = `-${x}px -${y}px`;
-    }
     state.frame = requestAnimationFrame(tick);
   } else {
-    // Paused: dancers hold their pose; check back cheaply.
+    // Paused: frames are frozen, check back cheaply.
+    state.lastTick = 0;
     state.idle = window.setTimeout(() => (state.frame = requestAnimationFrame(tick)), IDLE_POLL_MS);
   }
 };
@@ -159,9 +209,16 @@ const onAudioCanPlay = (e: CustomEvent<Compressor>) => {
     audioSource.connect(analyser);
     state.analyser = analyser;
     state.source = audioSource;
-    state.bins = new Uint8Array(analyser.frequencyBinCount);
+    state.bins = new Float32Array(analyser.frequencyBinCount);
   }
-  state.tracker.reset(); // new track: relearn its tempo
+  // New track (not a seek within the same one): relearn and re-lock its tempo.
+  const src = document.querySelector('video')?.src ?? '';
+  if (src !== state.lastSrc) {
+    state.lastSrc = src;
+    state.tracker.reset();
+    state.tempoLock.reset();
+    state.songBpm = null;
+  }
   startLoop();
 };
 
