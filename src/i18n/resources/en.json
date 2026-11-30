@@ -375,6 +375,10 @@
         }
       }
     },
+    "boot-animation": {
+      "description": "A short pixel equalizer animation while the app starts",
+      "name": "Boot Animation"
+    },
     "blur-nav-bar": {
       "description": "Makes navigation bar transparent and blurry",
       "name": "Blur Navigation Bar"
