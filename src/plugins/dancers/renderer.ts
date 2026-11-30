@@ -5,9 +5,9 @@ import { BeatTracker, beatsPerLoop, frameAt, nextState, TempoLock, type DanceSta
 import type { DancerManifest, DancersConfig } from './types';
 import type { RendererContext } from '@/types/contexts';
 
-// Dancers bottom-right, just above the progress bar, stepping through their spritesheets
-// in time with the music. Sheets load lazily: only for dancers that are switched on, and
-// only once music is playing.
+// Dancers bottom-right, just above the progress bar (or wherever they were dragged),
+// stepping through their spritesheets in time with the music. Sheets load lazily: only for
+// dancers that are switched on.
 
 const BASS_LOW_HZ = 40;
 const BASS_HIGH_HZ = 160;
@@ -90,6 +90,7 @@ const syncDancers = async () => {
     });
   }
   layout();
+  for (const dancer of state.dancers.values()) void loadSheet(dancer);
 };
 
 const layout = () => {
@@ -219,7 +220,6 @@ const tick = (now: number) => {
   el.dataset.periodicity = state.tracker.periodicity.toFixed(2);
 
   for (const dancer of state.dancers.values()) {
-    if (playing && !dancer.loaded) void loadSheet(dancer);
     if (state.dance === 'dancing') {
       const span = state.songBpm ? beatsPerLoop(dancer.loopSeconds, state.songBpm) : 0;
       const speed = span ? state.songBpm! / 60 / span : 1 / dancer.loopSeconds;

@@ -954,6 +954,10 @@
         "instrumental": "⚠️ - This is an instrumental song"
       }
     },
+    "theme": {
+      "description": "The fork's built-in black theme: cover colors on the UI, pixel icons, now-playing row",
+      "name": "Theme"
+    },
     "taskbar-mediacontrol": {
       "description": "Control playback from your Windows taskbar",
       "name": "Taskbar Media Control"

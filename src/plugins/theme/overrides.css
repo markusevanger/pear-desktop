@@ -1,0 +1,455 @@
+/* Overrides on top of base.css (the Dynamic Background theme): black page, cover colors on
+   the UI, pixel icons, now-playing row, performance fixes. Loaded after base.css by the theme
+   plugin (index.ts). Several rules here pair with other fork plugins (icon-names,
+   page-transition, row-visualizer, dancers, album-color-theme palette vars). */
+
+/* ---------- Config overrides (html:root beats the theme's :root) ---------- */
+html:root {
+  --cfg-font-display: 'Array', 'Inter';                 /* Large headings only. 'Array Wide' also installed */
+  --cfg-search-dropdown-bg: rgba(12, 12, 12, 0.85);     /* Search suggestions background */
+  --cfg-text-secondary: rgba(255, 255, 255, 0.8);       /* Theme default 0.7 */
+
+  /* Accent follows the current cover (theme default: plain white).
+     Drives progress bar, volume, sliders, toggles, liked buttons, artist link in player bar. */
+  --album-rgb: var(--ytmusic-album-color, 255, 255, 255);
+  /* The plugin hands us a darkened cover color. Rebuild it as a light, saturated tone:
+     same hue, lightness forced up, chroma boosted (greys stay grey since c*1.6 of ~0 is ~0). */
+  --cfg-album-lightness: 0.8;          /* 0-1, higher = lighter tones */
+  --cfg-album-chroma-boost: 1.6;       /* Saturation multiplier, capped at 0.24 */
+  --album-pop: oklch(from rgb(var(--album-rgb)) var(--cfg-album-lightness) min(calc(c * var(--cfg-album-chroma-boost)), 0.24) h);
+  --album-accent: var(--album-pop);
+  --cfg-accent: var(--album-accent);
+  --cfg-accent-icon: var(--album-accent);
+  --cfg-accent-highlight: oklch(from var(--album-pop) calc(l + 0.08) c h);
+
+  --cfg-progress-height: 5px;          /* YTM default 3px */
+  --cfg-progress-height-hover: 9px;
+  --cfg-album-art-size: 480px;         /* 400px: cover on the player page */
+
+
+  /* Stronger blur everywhere the theme already blurs (theme defaults in comments) */
+  --cfg-ui-blur: 28px;                 /* 10px: panels, menus, dropdowns, player bar */
+  --cfg-player-page-blur: 40px;        /* 15px hardcoded: full player page */
+  --cfg-previous-line-blur: 10px;      /* 6px: lyrics above current line */
+  --cfg-upcoming-line-blur: 10px;      /* 6px: lyrics below current line */
+
+  /* Title sizes (YTM defaults: page header ~45px, shelf ~24px, player bar 14px) */
+  --cfg-title-page: clamp(30px, 3vw, 46px);      /* Album / playlist / artist headers */
+  --cfg-title-shelf: clamp(26px, 2.2vw, 36px);   /* "Quick picks", "Listen again" ... */
+  --cfg-title-player-bar: 16px;                  /* Song title in bottom bar */
+
+  /* Near-black background; the cover color lives on the UI instead (below).
+     Previous album gradient, to switch back:
+       radial-gradient(85% 65% at 25% 5%, color-mix(in srgb, rgb(var(--ytmusic-album-color)) 55%, white), transparent 65%),
+       radial-gradient(95% 85% at 80% 95%, rgb(var(--ytmusic-album-color-dark)), transparent 75%),
+       linear-gradient(160deg, rgb(var(--ytmusic-album-color-dark)), rgb(3, 3, 3) 95%);
+     with --cfg-bg-brightness: 0.9 and --cfg-bg-saturate: 1.6 */
+  --cfg-background: rgb(7, 7, 7);
+  --cfg-bg-brightness: 1;
+  --cfg-bg-saturate: 1;
+
+  /* Cover color on UI surfaces (theme defaults: white at the same alphas, panels transparent) */
+  --cfg-ui-color: oklch(from var(--album-pop) l c h / 0.08);      /* Panels: menus, dropdowns, player bar */
+  --cfg-ui-contrast: oklch(from var(--album-pop) l c h / 0.16);   /* Secondary panels, search box */
+  --cfg-ui-highlight: oklch(from var(--album-pop) l c h / 0.24);  /* Hover / selected rows and nav */
+  --cfg-btn-color: oklch(from var(--album-pop) l c h / 0.26);     /* Buttons and chips */
+  --cfg-btn-highlight: oklch(from var(--album-pop) l c h / 0.4);  /* Button hover */
+
+  /* Snappier animations (theme defaults in comments) */
+  --cfg-anim-bg-duration: 0.2s;            /* 0.3s */
+  --cfg-anim-player-page-duration: 0.35s;  /* 0.65s */
+  --cfg-anim-fade-duration: 0.18s;         /* 0.3s */
+  --cfg-anim-fade-duration-alt: 0.28s;     /* 0.5s */
+  --cfg-anim-play-btn-duration: 0.18s;     /* 0.3s */
+  --cfg-anim-drawer-duration: 0.2s;        /* 0.3s */
+  --cfg-anim-search-bar-duration: 0.18s;   /* 0.3s */
+}
+
+/* ---------- Display font for large headings ---------- */
+ytmusic-responsive-header-renderer .title,
+.title.ytmusic-responsive-header-renderer,
+ytmusic-immersive-header-renderer .title,
+.title.ytmusic-immersive-header-renderer,
+ytmusic-detail-header-renderer .title,
+.title.ytmusic-detail-header-renderer,
+ytmusic-visual-header-renderer .title,
+.title.ytmusic-visual-header-renderer,
+ytmusic-carousel-shelf-basic-header-renderer .title,
+.title.ytmusic-carousel-shelf-basic-header-renderer,
+h1 {
+  &, & * { font-family: var(--cfg-font-display) !important; }
+}
+
+/* ---------- Cover glows in its own color on the player page ---------- */
+ytmusic-player[player-page-open]#player:not([player-ui-state='PLAYER_BAR_ONLY']) {
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.6),
+    0 0 120px 10px oklch(from var(--album-pop) l c h / 0.4) !important;
+}
+
+/* ---------- Entrance animations ----------
+   Played by the fork's page-transition plugin, once per navigation (staggered shelves, cards,
+   rows, header text). Not in CSS: CSS animations replay whenever YTM re-inserts or re-shows
+   an element, and YTM sometimes renders a page twice, so entrances played twice. */
+
+/* ---------- Top bar + sidebar match the black page (theme paints them with --ui-color) ----------
+   Solid, no backdrop blur: these are always on screen, so a blur here re-renders whatever
+   scrolls underneath on every frame. (Film grain overlay was removed for the same reason:
+   a full-window blend layer, invisible on black anyway.) */
+/* One flat black page. The Album Color Theme plugin paints `body` and YTM's
+   `.background-gradient` layers with a cover-tinted background (same specificity, so it could
+   win by load order); these selectors are one step more specific so the page stays black and
+   the cover color stays on UI elements only. */
+html,
+html > body,
+html ytmusic-app,
+html .background-gradient.style-scope,
+html ytmusic-browse-response .background-gradient {
+  background: var(--cfg-background) !important;
+}
+/* <body> and <ytmusic-app> are only as tall as the top bar (~112px); YTM positions the rest
+   with fixed layout, so the page actually sits on <html>'s background, which the plugin
+   paints inline with !important (cover-tinted grey). A plain fixed black layer under
+   everything covers it. Solid color, no filter: costs nothing to paint. */
+html::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--cfg-background);
+  pointer-events: none;
+}
+/* The plugin also mixes the cover color 50/50 into YTM's own page-background variables
+   (inline on <html>, so a stylesheet can't override them there). Redefining them on <body>
+   wins by inheritance for everything inside: page surfaces stay black. Menus, popups and
+   raised UI keep their own (tinted) variables. */
+html > body {
+  --ytmusic-background: var(--cfg-background) !important;
+  --ytmusic-general-background-c: var(--cfg-background) !important;
+  --ytmusic-detail-header: var(--cfg-background) !important;
+  --ytmusic-color-black3: var(--cfg-background) !important;
+  --ytmusic-color-black4: var(--cfg-background) !important;
+  --ytmusic-color-blackpure: var(--cfg-background) !important;
+  --yt-deprecated-general-background-c: var(--cfg-background) !important;
+  --yt-sys-color-baseline--base-background: var(--cfg-background) !important;
+}
+#nav-bar-background.ytmusic-app-layout,
+ytmusic-app-layout.content-scrolled #nav-bar-divider,
+ytmusic-app #guide-wrapper.ytmusic-app,
+#layout[player-page-open] :is(#guide-wrapper, #nav-bar-background) {
+  background: rgba(7, 7, 7, 0.96) !important;
+  backdrop-filter: none !important;
+}
+
+/* ---------- Now-playing row: the cover's two main colors ----------
+   --ytmusic-album-color-a / -b come from the forked album-color-theme plugin
+   (~/Personal/pear-desktop, branch cover-palette): the most prominent cover color and the
+   most prominent one that contrasts with it. Without the fork both fall back to --album-pop.
+   Row = deep gradient a -> b; the row-visualizer plugin draws bright a -> b bars on top. */
+html:root {
+  --cover-a: oklch(from rgb(var(--ytmusic-album-color-a, var(--album-rgb))) 0.74 min(calc(c * 1.3), 0.22) h);
+  --cover-b: oklch(from rgb(var(--ytmusic-album-color-b, var(--album-rgb))) 0.74 min(calc(c * 1.3), 0.22) h);
+}
+/* One now-playing style for every list that can show the current track: album/playlist/search
+   rows, the small multi-row lists on home, and the player-page queue (which marks it [selected]).
+   Same set as ROW_SELECTOR in the fork's row-visualizer plugin. */
+:is(ytmusic-responsive-list-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-player-queue-item):is([play-button-state='playing'], [play-button-state='paused']),
+ytmusic-player-queue-item[selected] {
+  background: linear-gradient(90deg,
+    oklch(from var(--cover-a) 0.3 min(c, 0.12) h),
+    oklch(from var(--cover-b) 0.3 min(c, 0.12) h)) !important;
+  border-radius: 12px !important;
+  & .title, & .title * { color: #fff !important; font-weight: 600 !important; }
+}
+
+/* ---------- Progress bar: thicker, grows on hover, cover gradient ---------- */
+ytmusic-player-bar #progress-bar #progressContainer.tp-yt-paper-progress {
+  height: var(--cfg-progress-height) !important;
+}
+ytmusic-player-bar:hover #progress-bar #progressContainer.tp-yt-paper-progress,
+ytmusic-player-bar #progress-bar[focused] #progressContainer.tp-yt-paper-progress {
+  height: var(--cfg-progress-height-hover) !important;
+}
+/* YTM updates progress once per second; the theme smooths that with a 1s linear slide,
+   which also makes seeking trail behind. Keep the smoothing, drop it while the pointer
+   is on the scrubber (where all seeking happens) so clicks and drags land instantly. */
+#progress-bar:is(:hover, [focused], :active) :is(#primaryProgress, #secondaryProgress).tp-yt-paper-progress {
+  transition: none !important;
+}
+/* Performance: the theme slides the knob with `transition: left 1s linear`, a layout property,
+   so while music plays the page relayouts every frame (measured: +116 layouts and +250ms
+   layout per navigation). The knob is only visible on hover anyway; the fill keeps its
+   smoothing because it moves with transform, which is cheap. */
+.slider-knob.tp-yt-paper-slider {
+  transition: none !important;
+}
+/* Performance: the base theme paints the page background as a full-screen fixed layer with a
+   filter. The background is plain black now, so that layer is pure cost. */
+#browse-page::before,
+#search-page::before {
+  display: none !important;
+}
+ytmusic-player-bar #progress-bar #primaryProgress.tp-yt-paper-progress {
+  background: linear-gradient(90deg, rgb(var(--ytmusic-album-color-dark, 120, 120, 120)), var(--album-accent)) !important;
+}
+
+/* ---------- Player page blur (theme hardcodes 15px) ---------- */
+ytmusic-player-page:not([is-mweb-modernization-enabled]) {
+  backdrop-filter: blur(var(--cfg-player-page-blur)) !important;
+}
+
+/* ---------- Bigger titles ---------- */
+/* Size goes on the title AND its children: on some pages the text sits in an inner
+   element with YTM's own (huge) size. No mid-word breaks; lines are balanced instead. */
+:is(ytmusic-responsive-header-renderer, ytmusic-immersive-header-renderer,
+    ytmusic-detail-header-renderer, ytmusic-visual-header-renderer) .title {
+  &, & * {
+    font-size: var(--cfg-title-page) !important;
+    line-height: 1.05 !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+  }
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+ytmusic-carousel-shelf-basic-header-renderer .title {
+  &, & * { font-size: var(--cfg-title-shelf) !important; line-height: 1.15 !important; }
+}
+ytmusic-player-bar .title.ytmusic-player-bar {
+  font-size: var(--cfg-title-player-bar) !important;
+}
+
+/* ---------- Search dropdown: readable background ---------- */
+ytmusic-nav-bar ytmusic-search-box #suggestion-list {
+  background: var(--cfg-search-dropdown-bg) !important;
+}
+
+/* ---------- Hide hamburger + logo while searching (they render over the query text) ---------- */
+ytmusic-nav-bar:has(ytmusic-search-box[opened], [has-query]) .left-content > :is(yt-icon-button, tp-yt-paper-icon-button, ytmusic-logo, .ytmusic-logo) {
+  visibility: hidden;
+}
+
+/* ---------- Theme toggles (copied from pear-ytm.css TOGGLES block) ---------- */
+/* Increment Skip Buttons : rewind and fast forward */
+ytmusic-player-bar yt-icon-button[hidden],
+yt-icon-button.rewind-button {
+  display: inline-flex !important;
+}
+/* Centered Control : play and skip buttons in the middle, Spotify style */
+@media (min-width: 615px) {
+  ytmusic-player-bar.ytmusic-app {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-areas: 'start middle end';
+  }
+  ytmusic-player-bar .left-controls.ytmusic-player-bar {
+    grid-area: middle;
+    justify-self: center;
+    justify-content: center;
+  }
+  ytmusic-player-bar .middle-controls.ytmusic-player-bar {
+    grid-area: start;
+    justify-content: start;
+    margin-left: 12px;
+  }
+  ytmusic-player-bar .spinner-container.ytmusic-player-bar {
+    position: absolute;
+    left: 0;
+  }
+}
+
+/* ---------- Album/playlist header: let long titles wrap instead of clipping ---------- */
+ytmusic-responsive-header-renderer .title,
+ytmusic-detail-header-renderer .title,
+ytmusic-immersive-header-renderer .title {
+  -webkit-line-clamp: unset !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+/* Description: full text, but capped height with its own scrollbar */
+ytmusic-responsive-header-renderer :is(.description, yt-description-preview-view-model),
+ytmusic-detail-header-renderer .description,
+ytmusic-immersive-header-renderer .description {
+  -webkit-line-clamp: unset !important;
+  max-height: 8lh !important;
+  overflow-y: auto !important;
+}
+
+/* ---------- Pixelarticons (v1.2.10, MIT) replace YTM icons ----------
+   Generated. Icons are matched by name: the forked icon-names plugin (~/Personal/pear-desktop)
+   tags every <yt-icon> with data-icon="<name>", so each swap applies everywhere that icon appears.
+   Each target is masked with the pixel icon and painted in currentColor, so theme colors still apply.
+   The paint rule and the icon rules list exactly the same elements: nothing is painted without an icon. */
+html:root {
+  --px-arrow-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='currentColor'%3E%3Cpath d='M20 11v2H4v-2zM8 13v2H6v-2zm2 2v2H8v-2zm2 2v2h-2v-2zm-4-6V9H6v2z'/%3E%3Cpath d='M10 15V7H8v8zm2 2V5h-2v12z'/%3E%3C/g%3E%3C/svg%3E");
+  --px-bookmark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M6 2h12v2H6zM4 4h2v18H4zm14 0h2v18h-2zm-2 16h2v2h-2zm-2-2h2v2h-2zm-8 2h2v2H6zm2-2h2v2H8zm2-2h4v2h-4z'/%3E%3C/svg%3E");
+  --px-cast: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M4 3h18v18h-8v-2h6V5H4v4H2V3zm0 16H2v2h2zm-2-4h4v2H2zm8-4H2v2h8v8h2V11zm-4 4h2v6H6z'/%3E%3C/svg%3E");
+  --px-checkbox: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2z'/%3E%3C/svg%3E");
+  --px-checkbox-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2zM7 12h2v2H7zm2 2h2v2H9zm2-2h2v2h-2zm2-2h2v2h-2zm2-2h2v2h-2z'/%3E%3C/svg%3E");
+  --px-chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M13 16h-2v-2h2zm-2-2H9v-2h2zm4 0h-2v-2h2zm-6-2H7v-2h2zm8 0h-2v-2h2zM7 10H5V8h2zm12 0h-2V8h2z'/%3E%3C/svg%3E");
+  --px-chevron-left: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M8 13v-2h2v2zm2-2V9h2v2zm0 4v-2h2v2zm2-6V7h2v2zm0 8v-2h2v2zm2-10V5h2v2zm0 12v-2h2v2z'/%3E%3C/svg%3E");
+  --px-chevron-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M16 13v-2h-2v2zm-2-2V9h-2v2zm0 4v-2h-2v2zm-2-6V7h-2v2zm0 8v-2h-2v2zM10 7V5H8v2zm0 12v-2H8v2z'/%3E%3C/svg%3E");
+  --px-chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M13 8h-2v2h2zm-2 2H9v2h2zm4 0h-2v2h2zm-6 2H7v2h2zm8 0h-2v2h2zM7 14H5v2h2zm12 0h-2v2h2z'/%3E%3C/svg%3E");
+  --px-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M6 2h12v2H6zM2 6h2v12H2zm18 0h2v12h-2zm-2-2h2v2h-2zM4 4h2v2H4zm2 18h12v-2H6zm12-2h2v-2h-2zM4 20h2v-2H4zm7-14h2v7h-2zm2 7h2v2h-2zm2 2h2v2h-2z'/%3E%3C/svg%3E");
+  --px-close: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M7 19H5v-2h2zm12 0h-2v-2h2zM9 15v2H7v-2zm8 2h-2v-2h2zm-6-2H9v-2h2zm4 0h-2v-2h2zm-2-2h-2v-2h2zm-2-2H9V9h2zm4 0h-2V9h2zM9 9H7V7h2zm8 0h-2V7h2zM7 7H5V5h2zm12 0h-2V5h2z'/%3E%3C/svg%3E");
+  --px-collapse: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M7 19h2v-2h2v-2h2v2h2v2h2v2H7zm13-6H4v-2h16zm-3-8h-2v2h-2v2h-2V7H9V5H7V3h10z'/%3E%3C/svg%3E");
+  --px-compass: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M18 22H6v-2h12zM6 20H4v-2h2zm14 0h-2v-2h2zm-10-4h2v2h-2v1H8v-9h2zm-6 2H2V6h2zm18 0h-2V6h2zm-8-2h-2v-2h2zm2-2h-2V8h-2V6h2V5h2zm-3-1h-2v-2h2zm-1-3h-2V8h2zM6 6H4V4h2zm14 0h-2V4h2zm-2-2H6V2h12z'/%3E%3C/svg%3E");
+  --px-download: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='currentColor'%3E%3Cpath d='M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3z'/%3E%3Cpath d='M7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2z'/%3E%3Cpath d='M15 11v2h2v-2z'/%3E%3C/g%3E%3C/svg%3E");
+  --px-drag-and-drop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M11 21H9v-2h2zm10 0h-2v-2h2zM9 19H7V9h2zm10-4h-2v2h-2v2h-2v-6h6zm0 4h-2v-2h2zM5 17H3v-2h2zm0-4H3v-2h2zm16-2h-2V9h2zM5 9H3V7h2zm14 0H9V7h10zM5 5H3V3h2zm4 0H7V3h2zm4 0h-2V3h2zm4 0h-2V3h2z'/%3E%3C/svg%3E");
+  --px-expand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M4 13h16v-2H4zm7-8h2V3h-2zM9 7h4V5H9zm4 0h2V5h-2zm2 2h2V7h-2zM7 9h8V7H7zm4 10h2v2h-2zm-2-2h4v2H9zm4 0h2v2h-2zm2-2h2v2h-2zm-8 0h8v2H7z'/%3E%3C/svg%3E");
+  --px-home: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M4 20h16v2H4zm16-10h2v10h-2zM2 10h2v10H2zm2-2h2v2H4zm2-2h2v2H6zm2-2h2v2H8zm2-2h4v2h-4zm4 2h2v2h-2zm2 2h2v2h-2zm2 2h2v2h-2zM8 14h2v6H8zm2-2h4v2h-4zm4 2h2v6h-2z'/%3E%3C/svg%3E");
+  --px-library: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M3 4h2v17H3zm4 4h2v13H7zm4-2h2v15h-2zm4 0h2v5h-2zm2 5h2v5h-2zm2 5h2v5h-2z'/%3E%3C/svg%3E");
+  --px-menu: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M20 18H4v-2h16zm0-5H4v-2h16zm0-5H4V6h16z'/%3E%3C/svg%3E");
+  --px-more-vertical: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z'/%3E%3C/svg%3E");
+  --px-next: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M6 4h2v2h2v2h2v2h2v4h-2v2h-2v2H8v2H6zm12 0h-2v16h2z'/%3E%3C/svg%3E");
+  --px-pause: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M10 20H4V4h6zm8-16v16h-6V4zm-4 2v12h2V6zM6 18h2V6H6z'/%3E%3C/svg%3E");
+  --px-picture-in-picture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M4 4h16v2H4zM2 6h2v12H2zm2 12h16v2H4zM20 6h2v12h-2zm-8 2h6v2h-6zm4 2h2v4h-2zm-6 2h6v2h-6zm0-4h2v4h-2z'/%3E%3C/svg%3E");
+  --px-pin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M7 2h10v2H7zM5 6V4h2v2zm0 8H3V6h2zm2 2H5v-2h2zm2 2H7v-2h2zm2 2H9v-2h2zm2 0v2h-2v-2zm2-2v2h-2v-2zm2-2v2h-2v-2zm2-2v2h-2v-2zm0-8h2v8h-2zm0 0V4h-2v2zm-5 2h-4v4h4z'/%3E%3C/svg%3E");
+  --px-play: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M15 11h-2V9h2zm0 4h-2v-2h2zm-2 2h-2v-2h2zm0-8h-2V7h2zm-2-2H9V5h2zM9 21H7V3h2zm6-8h2v-2h-2zm-6 4h2v2H9z'/%3E%3C/svg%3E");
+  --px-playlist: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M10 13h6V5h6v4h-4v10h-8zm2 2v2h4v-2zM2 17h6v2H2zm6-4H2v2h6zM2 9h12v2H2zm12-4H2v2h12z'/%3E%3C/svg%3E");
+  --px-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M13 11h7v2h-7v7h-2v-7H4v-2h7V4h2z'/%3E%3C/svg%3E");
+  --px-prev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M6 4h2v16H6zm12 0h-2v2h-2v3h-2v2h-2v2h2v3h2v2h2v2h2z'/%3E%3C/svg%3E");
+  --px-redo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='currentColor'%3E%3Cpath d='M20 8H6v2h14zM4 10h2v8H4zm2 8h6v2H6z'/%3E%3Cpath d='M18 6h-2v6h2zm-2-2h-2v8h2zm0 8h-2v2h2z'/%3E%3C/g%3E%3C/svg%3E");
+  --px-repeat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='currentColor'%3E%3Cpath d='M17 5h2v2h-2zM5 17h2v2H5zm6-14h2v6h-2zM9 1h2v8H9zm0 8h2v2H9zm10 8H9v2h10zM5 7H3v10h2z'/%3E%3Cpath d='M13 15h-2v6h2zm2-2h-2v8h2zm0 8h-2v2h2zM5 5h10v2H5zm14 12h2V7h-2z'/%3E%3C/g%3E%3C/svg%3E");
+  --px-repeat-1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M19 19h-4v4h-2v-2h-2v-2H9v-2h10zM7 19H5v-2h2zm-2-2H3V7h2zm16 0h-2V7h2zm-8-8v4h2v2H9v-2h2v-2H9V9zm-2-6h2v2h2v2H5V5h4V1h2zm8 4h-2V5h2z'/%3E%3C/svg%3E");
+  --px-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M22 22h-2v-2h2zm-2-2h-2v-2h2zm-6-2H6v-2h8zm4 0h-2v-2h2zM6 16H4v-2h2zm10 0h-2v-2h2zM4 14H2V6h2zm14 0h-2V6h2zM6 6H4V4h2zm10 0h-2V4h2zm-2-2H6V2h8z'/%3E%3C/svg%3E");
+  --px-share: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M20 22H4v-2h16zM4 20H2v-6h2zm18 0h-2v-6h2zM13 4h2v2h2v2h-4v10h-2V8H7V6h2V4h2V2h2zM9 14H4v-2h5zm11 0h-5v-2h5z'/%3E%3C/svg%3E");
+  --px-shuffle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M10 19H2v-2h8zm12 0h-8v-2h8zm-10-2h-2v-6h2zm6-10h2v2h2v2h-2v2h-2v2h-2v-4h-4V9h4V5h2zM8 11H2V9h6z'/%3E%3C/svg%3E");
+  --px-speed-fast: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M5 19H3v-2h2zm16 0h-2v-2h2zM3 17H1v-6h2zm11 0h-4v-4h4zm9 0h-2v-6h2zm-7-4h-2v-2h2zM5 11H3V9h2zm13 0h-2V9h2zM9 9H5V7h4zm11 0h-2V7h2zm-5-2H9V5h6z'/%3E%3C/svg%3E");
+  --px-thumbs-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M2 12h2V4H2zm2-8h14V2H4zm14 4h2V4h-2zm2 4h2V8h-2zm-6 2h6v-2h-6zm0 2h2v-2h-2zm2 4h2v-4h-2zm-2 2h2v-2h-2zm-2-2h2v-2h-2zm-2-2h2v-2h-2zm-2-2h2v-2H8zm-4-2h4v-2H4zm2-2h2V4H6z'/%3E%3C/svg%3E");
+  --px-thumbs-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M2 12h2v8H2zm2 8h14v2H4zm14-4h2v4h-2zm2-4h2v4h-2zm-6-2h6v2h-6zm0-2h2v2h-2zm2-4h2v4h-2zm-2-2h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2h-2zM8 8h2v2H8zm-4 2h4v2H4zm2 2h2v8H6z'/%3E%3C/svg%3E");
+  --px-trash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M18 22H6v-2h12zM9 6h6V4h2v2h5v2h-2v12h-2V8H6v12H4V8H2V6h5V4h2zm6-2H9V2h6z'/%3E%3C/svg%3E");
+  --px-undo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M18 20h-6v-2h6zm2-2h-2v-8h2zm-10-4H8v-2H6v-2H4V8h2V6h2V4h2v4h8v2h-8z'/%3E%3C/svg%3E");
+  --px-volume-1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M15 22h-2v-2h-2v-2h2V6h-2V4h2V2h2zm-4-4H9v-2h2zM9 8v2H7v4h2v2H5V8zm10 6h-2v-4h2zm-8-6H9V6h2z'/%3E%3C/svg%3E");
+  --px-volume-3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M11 22H9v-2H7v-2h2V6H7V4h2V2h2zm8 0h-6v-2h6zm2-2h-2v-2h2zM7 18H5v-2h2zm10 0h-4v-2h4zm6 0h-2V6h2zM5 10H3v4h2v2H1V8h4zm14 6h-2V8h2zm-4-2h-2v-4h2zM7 8H5V6h2zm10 0h-4V6h4zm4-2h-2V4h2zm-2-2h-6V2h6z'/%3E%3C/svg%3E");
+  --px-volume-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M13 22h-2v-2H9v-2h2V6H9V4h2V2h2zm-4-4H7v-2h2zm-2-8H5v4h2v2H3V8h4zm10.001 5.224h-2v-2H17v-2h-1.999v-2h2v2H19v2h-1.999zm3.999 0h-2v-2h2zm0-4h-2v-2h2zM9 8H7V6h2z'/%3E%3C/svg%3E");
+}
+yt-icon[data-icon="play_arrow"] .yt-icon-shape,
+yt-icon[data-icon="pause"] .yt-icon-shape,
+yt-icon[data-icon="skip_next"] .yt-icon-shape,
+yt-icon[data-icon="skip_previous"] .yt-icon-shape,
+yt-icon[data-icon="music_shuffle"] .yt-icon-shape,
+yt-icon[data-icon="shuffle"] .yt-icon-shape,
+yt-icon[data-icon="loop"] .yt-icon-shape,
+yt-icon[data-icon="repeat"] .yt-icon-shape,
+yt-icon[data-icon="loop_one"] .yt-icon-shape,
+yt-icon[data-icon="repeat_one"] .yt-icon-shape,
+yt-icon[data-icon="volume_up"] .yt-icon-shape,
+yt-icon[data-icon="volume_down"] .yt-icon-shape,
+yt-icon[data-icon="volume_off"] .yt-icon-shape,
+yt-icon[data-icon="volume_mute"] .yt-icon-shape,
+yt-icon[data-icon="replay_10"] .yt-icon-shape,
+yt-icon[data-icon="skip_forward_30"] .yt-icon-shape,
+yt-icon[data-icon="play_arrow_half_circle"] .yt-icon-shape,
+yt-icon[data-icon="fullscreen"] .yt-icon-shape,
+yt-icon[data-icon="fullscreen_exit"] .yt-icon-shape,
+yt-icon[data-icon="music_miniplayer"] .yt-icon-shape,
+yt-icon[data-icon="cast_icon"] .yt-icon-shape,
+yt-icon[data-icon="chromecast"] .yt-icon-shape,
+yt-icon[data-icon="menu"] .yt-icon-shape,
+yt-icon[data-icon="search"] .yt-icon-shape,
+yt-icon[data-icon="search_history"] .yt-icon-shape,
+yt-icon[data-icon="watch_history"] .yt-icon-shape,
+yt-icon[data-icon="chevron_left"] .yt-icon-shape,
+yt-icon[data-icon="chevron_right"] .yt-icon-shape,
+yt-icon[data-icon="arrow_drop_down"] .yt-icon-shape,
+yt-icon[data-icon="arrow_drop_up"] .yt-icon-shape,
+yt-icon[data-icon="arrow_back"] .yt-icon-shape,
+yt-icon[data-icon="close"] .yt-icon-shape,
+yt-icon[data-icon="clear"] .yt-icon-shape,
+yt-icon[data-icon="tab_home"] .yt-icon-shape,
+yt-icon[data-icon="tab_explore"] .yt-icon-shape,
+yt-icon[data-icon="tab_bookmark"] .yt-icon-shape,
+yt-icon[data-icon="keep"] .yt-icon-shape,
+yt-icon[data-icon="add_to_playlist"] .yt-icon-shape,
+yt-icon[data-icon="delete"] .yt-icon-shape,
+yt-icon[data-icon="bookmark"] .yt-icon-shape,
+yt-icon[data-icon="drag_handle"] .yt-icon-shape,
+yt-icon[data-icon="check_box_outline_blank"] .yt-icon-shape,
+yt-icon[data-icon="check_box"] .yt-icon-shape,
+yt-icon[data-icon="more_vert"] .yt-icon-shape,
+yt-icon[data-icon="share"] .yt-icon-shape,
+yt-icon[data-icon="download"] .yt-icon-shape,
+button[aria-label="Like"] .ytIconWrapperHost .yt-icon-shape,
+button[aria-label="Dislike"] .ytIconWrapperHost .yt-icon-shape,
+button[aria-label="Action menu"] .ytIconWrapperHost .yt-icon-shape,
+button[aria-label="New playlist"] .ytIconWrapperHost .yt-icon-shape,
+mdui-icon-chevron-left,
+mdui-icon-chevron-right {
+  background-color: currentColor !important;
+  -webkit-mask: var(--px-icon) center / contain no-repeat;
+  mask: var(--px-icon) center / contain no-repeat;
+  /* Pixel glyphs sit on a 2px grid in a 24px box, so multiples of 12px stay crisp.
+     Default: the largest multiple of 12px that fits the box (24px in a normal 24-40px box)
+     instead of stretching to fill it, which blurred and oversized icons in big boxes. */
+  -webkit-mask-size: var(--px-size, round(down, 100%, 12px));
+  mask-size: var(--px-size, round(down, 100%, 12px));
+  & > * { visibility: hidden !important; }
+}
+/* Sizes that differ from the default */
+yt-icon:is([data-icon="arrow_drop_down"], [data-icon="arrow_drop_up"]) .yt-icon-shape {
+  --px-size: 12px;   /* YTM's original is a tiny triangle */
+}
+:is(mdui-icon-chevron-left, mdui-icon-chevron-right) {
+  /* Padded (5px) and scaled 1.5x by Pear; size to the 24px content box, not the padding. */
+  -webkit-mask-origin: content-box;
+  mask-origin: content-box;
+}
+/* Playback */
+yt-icon[data-icon="play_arrow"] .yt-icon-shape { --px-icon: var(--px-play); }
+yt-icon[data-icon="pause"] .yt-icon-shape { --px-icon: var(--px-pause); }
+yt-icon[data-icon="skip_next"] .yt-icon-shape { --px-icon: var(--px-next); }
+yt-icon[data-icon="skip_previous"] .yt-icon-shape { --px-icon: var(--px-prev); }
+yt-icon[data-icon="music_shuffle"] .yt-icon-shape { --px-icon: var(--px-shuffle); }
+yt-icon[data-icon="shuffle"] .yt-icon-shape { --px-icon: var(--px-shuffle); }
+yt-icon[data-icon="loop"] .yt-icon-shape { --px-icon: var(--px-repeat); }
+yt-icon[data-icon="repeat"] .yt-icon-shape { --px-icon: var(--px-repeat); }
+yt-icon[data-icon="loop_one"] .yt-icon-shape { --px-icon: var(--px-repeat-1); }
+yt-icon[data-icon="repeat_one"] .yt-icon-shape { --px-icon: var(--px-repeat-1); }
+yt-icon[data-icon="volume_up"] .yt-icon-shape { --px-icon: var(--px-volume-3); }
+yt-icon[data-icon="volume_down"] .yt-icon-shape { --px-icon: var(--px-volume-1); }
+yt-icon[data-icon="volume_off"] .yt-icon-shape { --px-icon: var(--px-volume-x); }
+yt-icon[data-icon="volume_mute"] .yt-icon-shape { --px-icon: var(--px-volume-x); }
+yt-icon[data-icon="replay_10"] .yt-icon-shape { --px-icon: var(--px-undo); }
+yt-icon[data-icon="skip_forward_30"] .yt-icon-shape { --px-icon: var(--px-redo); }
+yt-icon[data-icon="play_arrow_half_circle"] .yt-icon-shape { --px-icon: var(--px-speed-fast); }
+yt-icon[data-icon="fullscreen"] .yt-icon-shape { --px-icon: var(--px-expand); }
+yt-icon[data-icon="fullscreen_exit"] .yt-icon-shape { --px-icon: var(--px-collapse); }
+yt-icon[data-icon="music_miniplayer"] .yt-icon-shape { --px-icon: var(--px-picture-in-picture); }
+yt-icon[data-icon="cast_icon"] .yt-icon-shape { --px-icon: var(--px-cast); }
+yt-icon[data-icon="chromecast"] .yt-icon-shape { --px-icon: var(--px-cast); }
+/* Navigation */
+yt-icon[data-icon="menu"] .yt-icon-shape { --px-icon: var(--px-menu); }
+yt-icon[data-icon="search"] .yt-icon-shape { --px-icon: var(--px-search); }
+yt-icon[data-icon="search_history"] .yt-icon-shape { --px-icon: var(--px-clock); }
+yt-icon[data-icon="watch_history"] .yt-icon-shape { --px-icon: var(--px-clock); }
+yt-icon[data-icon="chevron_left"] .yt-icon-shape { --px-icon: var(--px-chevron-left); }
+yt-icon[data-icon="chevron_right"] .yt-icon-shape { --px-icon: var(--px-chevron-right); }
+yt-icon[data-icon="arrow_drop_down"] .yt-icon-shape { --px-icon: var(--px-chevron-down); }
+yt-icon[data-icon="arrow_drop_up"] .yt-icon-shape { --px-icon: var(--px-chevron-up); }
+yt-icon[data-icon="arrow_back"] .yt-icon-shape { --px-icon: var(--px-arrow-left); }
+yt-icon[data-icon="close"] .yt-icon-shape { --px-icon: var(--px-close); }
+yt-icon[data-icon="clear"] .yt-icon-shape { --px-icon: var(--px-close); }
+yt-icon[data-icon="tab_home"] .yt-icon-shape { --px-icon: var(--px-home); }
+yt-icon[data-icon="tab_explore"] .yt-icon-shape { --px-icon: var(--px-compass); }
+yt-icon[data-icon="tab_bookmark"] .yt-icon-shape { --px-icon: var(--px-library); }
+yt-icon[data-icon="keep"] .yt-icon-shape { --px-icon: var(--px-pin); }
+/* Actions */
+yt-icon[data-icon="add_to_playlist"] .yt-icon-shape { --px-icon: var(--px-playlist); }
+yt-icon[data-icon="delete"] .yt-icon-shape { --px-icon: var(--px-trash); }
+yt-icon[data-icon="bookmark"] .yt-icon-shape { --px-icon: var(--px-bookmark); }
+yt-icon[data-icon="drag_handle"] .yt-icon-shape { --px-icon: var(--px-drag-and-drop); }
+yt-icon[data-icon="check_box_outline_blank"] .yt-icon-shape { --px-icon: var(--px-checkbox); }
+yt-icon[data-icon="check_box"] .yt-icon-shape { --px-icon: var(--px-checkbox-on); }
+yt-icon[data-icon="more_vert"] .yt-icon-shape { --px-icon: var(--px-more-vertical); }
+yt-icon[data-icon="share"] .yt-icon-shape { --px-icon: var(--px-share); }
+yt-icon[data-icon="download"] .yt-icon-shape { --px-icon: var(--px-download); }
+/* New-style buttons (by label) */
+button[aria-label="Like"] .ytIconWrapperHost .yt-icon-shape { --px-icon: var(--px-thumbs-up); }
+button[aria-label="Dislike"] .ytIconWrapperHost .yt-icon-shape { --px-icon: var(--px-thumbs-down); }
+button[aria-label="Action menu"] .ytIconWrapperHost .yt-icon-shape { --px-icon: var(--px-more-vertical); }
+button[aria-label="New playlist"] .ytIconWrapperHost .yt-icon-shape { --px-icon: var(--px-plus); }
+/* Pear navigation arrows */
+mdui-icon-chevron-left { --px-icon: var(--px-chevron-left); }
+mdui-icon-chevron-right { --px-icon: var(--px-chevron-right); }

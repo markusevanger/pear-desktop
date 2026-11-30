@@ -78,7 +78,6 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
        border-radius: 50%;
        background: radial-gradient(closest-side, rgba(255, 255, 255, 0.14), transparent);
      }
-     ytmusic-app-layout[player-page-open] ~ .pear-dancers,
      body:has(ytmusic-app-layout[player-fullscreened]) .pear-dancers { display: none; }`,
   ],
   menu,
