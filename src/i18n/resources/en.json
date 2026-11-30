@@ -769,6 +769,10 @@
         }
       }
     },
+    "row-visualizer": {
+      "description": "Draws a spectrum behind the song that is playing in album, playlist and search lists",
+      "name": "Now Playing Row Visualizer"
+    },
     "scrobbler": {
       "description": "Add scrobbling support (etc. last.fm, Listenbrainz)",
       "dialog": {

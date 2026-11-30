@@ -32,6 +32,7 @@
     "dist:linux:rpm-arm64": "pnpm clean && pnpm build && pnpm electron-builder --linux rpm:arm64 -p never",
     "dist:mac": "pnpm clean && pnpm build && pnpm electron-builder --mac dmg:x64 -p never",
     "dist:mac:arm64": "pnpm clean && pnpm build && pnpm electron-builder --mac dmg:arm64 -p never",
+    "install:mac-local": "pnpm clean && pnpm build && pnpm electron-builder --mac dir --arm64 -p never -c.mac.icon=assets/generated/icons/mac/icon.icns && codesign --force --deep --sign - \"pack/mac-arm64/YouTube Music.app\" && (osascript -e 'quit app \"YouTube Music\"' || true) && sleep 3 && rm -rf \"/Applications/YouTube Music.app\" && ditto \"pack/mac-arm64/YouTube Music.app\" \"/Applications/YouTube Music.app\" && open -a \"/Applications/YouTube Music.app\"",
     "dist:win": "pnpm clean && pnpm build && pnpm electron-builder --win -p never",
     "dist:win:x64": "pnpm clean && pnpm build && pnpm electron-builder --win nsis-web:x64 -p never",
     "lint": "pnpm oxlint --type-aware src",
