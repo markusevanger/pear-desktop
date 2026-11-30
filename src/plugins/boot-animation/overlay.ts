@@ -202,7 +202,10 @@ const play = (host: HTMLElement) => {
     });
 
     // Exit: dissolve the screen, blink out the note and bars in a random dither.
-    if (!exitAt && settling && ms >= EXIT_AT) exitAt = now;
+    if (!exitAt && settling && ms >= EXIT_AT) {
+      exitAt = now;
+      announce('pear-boot:exit');
+    }
     if (exitAt) {
       const p = Math.min(1, (now - exitAt) / EXIT_MS);
       paintTiles(p * p); // starts slow in the middle, accelerates outward
@@ -212,7 +215,11 @@ const play = (host: HTMLElement) => {
       for (const bar of [...bars, ...minis]) {
         if (bar.style.opacity !== '0' && Math.random() < p * 0.35) bar.style.opacity = '0';
       }
-      if (p >= 1) return host.remove();
+      if (p >= 1) {
+        host.remove();
+        announce('pear-boot:done');
+        return;
+      }
     }
     requestAnimationFrame(frame);
   };
@@ -234,19 +241,29 @@ const playStill = (host: HTMLElement) => {
   const start = performance.now();
   const check = () => {
     if (ready() || performance.now() - start > MAX_WAIT_MS) {
+      announce('pear-boot:exit');
+      const done = () => {
+        host.remove();
+        announce('pear-boot:done');
+      };
       host
         .animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, fill: 'forwards' })
-        .finished.then(() => host.remove(), () => host.remove());
+        .finished.then(done, done);
     } else setTimeout(check, 100);
   };
   check();
 };
 
+// Lets other parts of the app (the dancers) follow the boot sequence. Plain DOM events, so they
+// cross from the preload world into the page.
+const announce = (name: 'pear-boot:exit' | 'pear-boot:done') => document.dispatchEvent(new Event(name));
+
 export const showBootAnimation = () => {
   const mount = () => {
     const host = document.createElement('div');
     host.id = 'pear-boot-animation';
-    host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
+    // One below the top layer, so the dancers plugin can show its dancers on top during boot.
+    host.style.cssText = 'position:fixed;inset:0;z-index:2147483646;pointer-events:none;';
     // On <html>, not <body>: it exists from the first moment and YTM doesn't replace it.
     document.documentElement.append(host);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) playStill(host);

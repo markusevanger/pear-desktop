@@ -45,6 +45,8 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
        -webkit-box-reflect: below 0 linear-gradient(transparent 78%, rgba(255, 255, 255, 0.16));
      }
      .pear-dancer.dragging { cursor: grabbing; z-index: 1; }
+     /* Boot intro: above the boot screen (which sits one layer lower) until they've landed. */
+     .pear-dancers.booting { z-index: 2147483647; }
      /* Paused: dancers freeze where they are, grey out and snooze. */
      .pear-dancer { transition: filter 400ms ease, opacity 400ms ease; }
      .pear-dancers[data-state='paused'] .pear-dancer {

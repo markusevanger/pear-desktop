@@ -43,6 +43,7 @@ const state = {
   dance: 'resting' as DanceState,
   songBpm: null as number | null,
   silentSince: 0,
+  booting: false,
   groupBeats: 0,
   tempoLock: new TempoLock(),
   lastSrc: '',
@@ -190,6 +191,70 @@ const bassEnergy = () => {
 const REST_AFTER_SILENCE_MS = 1500;
 const NEUTRAL_BPM = 120; // group tempo until the song's tempo locks
 
+// Boot intro: while the boot animation runs, dancers line up under its equalizer (above the
+// boot screen) and dance along; when it starts to dissolve they fly to their real spots.
+const BOOT_ROW_OFFSET = 120; // px below the window centre
+const BOOT_FLY_MS = 750;
+const BOOT_FLY_STAGGER = 90;
+const BOOT_SCALE = 0.6; // smaller during boot, growing to full size as they fly
+const BOOT_MAX_WAIT_MS = 12000;
+const EASE_GEORG = 'cubic-bezier(0.23, 0.82, 0.38, 1.01)';
+
+const bootIntro = () => {
+  const el = stage();
+  const dancers = [...state.dancers.values()];
+  if (!dancers.length || !document.getElementById('pear-boot-animation')) return;
+  state.booting = true;
+  el.classList.add('booting');
+
+  // Offset each dancer from its real spot to a centred row, smaller (transform only, so its
+  // saved position and layout stay untouched). Scaled from the feet.
+  const rects = dancers.map((d) => d.el.getBoundingClientRect());
+  const gap = 8;
+  const total = rects.reduce((sum, r) => sum + r.width * BOOT_SCALE, 0) + gap * (rects.length - 1);
+  let x = (innerWidth - total) / 2;
+  const top = innerHeight / 2 + BOOT_ROW_OFFSET;
+  dancers.forEach((d, i) => {
+    const r = rects[i];
+    // Where the scaled box would sit with no translation (origin: bottom centre).
+    const scaledLeft = r.left + (r.width * (1 - BOOT_SCALE)) / 2;
+    const scaledTop = r.top + r.height * (1 - BOOT_SCALE);
+    d.el.style.transformOrigin = '50% 100%';
+    d.el.style.transform = `translate(${x - scaledLeft}px, ${top - scaledTop}px) scale(${BOOT_SCALE})`;
+    x += r.width * BOOT_SCALE + gap;
+  });
+
+  let flown = false;
+  const fly = () => {
+    if (flown) return;
+    flown = true;
+    document.removeEventListener('pear-boot:exit', fly);
+    dancers.forEach((d, i) => {
+      const from = d.el.style.transform;
+      d.el.style.transform = '';
+      const done = () => {
+        d.el.style.transformOrigin = '';
+        if (i === dancers.length - 1) {
+          state.booting = false;
+          el.classList.remove('booting');
+        }
+      };
+      d.el
+        .animate([{ transform: from }, { transform: 'none' }], {
+          duration: BOOT_FLY_MS,
+          delay: i * BOOT_FLY_STAGGER,
+          easing: EASE_GEORG,
+          fill: 'backwards',
+        })
+        .finished.then(done, done);
+    });
+  };
+  document.addEventListener('pear-boot:exit', fly);
+  // If the boot screen is already gone, or never announces, don't leave them stranded.
+  window.setTimeout(fly, BOOT_MAX_WAIT_MS);
+  if (!document.getElementById('pear-boot-animation')) fly();
+};
+
 const showFrame = (dancer: Dancer) => {
   const frame = frameAt(dancer.cumulative, dancer.position);
   if (frame === dancer.frame) return;
@@ -217,7 +282,8 @@ const tick = (now: number) => {
   if (playing && state.tracker.silent) state.silentSince ||= now;
   else state.silentSince = 0;
   const longSilence = state.silentSince > 0 && now - state.silentSince > REST_AFTER_SILENCE_MS;
-  state.dance = nextState({ silent: longSilence }, playing);
+  // During the boot intro they dance along regardless of playback.
+  state.dance = state.booting ? 'dancing' : nextState({ silent: longSilence }, playing);
   if (playing) state.songBpm = state.tempoLock.update(now / 1000, state.tracker);
   const el = stage();
   el.dataset.state = state.dance;
@@ -241,7 +307,7 @@ const tick = (now: number) => {
     showFrame(dancer);
   }
 
-  if (playing) {
+  if (playing || state.booting) {
     state.frame = requestAnimationFrame(tick);
   } else {
     // Paused: frames are frozen, check back cheaply.
@@ -289,6 +355,7 @@ export const renderer = createRenderer<object, DancersConfig>({
     if (window.peardAudio) onAudioCanPlay(new CustomEvent('peard:audio-can-play', { detail: window.peardAudio }));
     window.addEventListener('resize', onResize, { passive: true });
     await syncDancers();
+    bootIntro();
     startLoop();
   },
   async onConfigChange(config) {
