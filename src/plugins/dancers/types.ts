@@ -4,6 +4,8 @@ export type DancersConfig = {
   active: string[];
   /** Display height in CSS px. */
   size: number;
+  /** Where dancers were dragged to, as fractions of the window (0..1). Absent = default row. */
+  positions: Record<string, { x: number; y: number }>;
 };
 
 /** Written next to each spritesheet (<name>.webp) as <name>.json. */

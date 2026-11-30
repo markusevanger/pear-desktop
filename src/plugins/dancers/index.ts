@@ -18,6 +18,7 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
     enabled: false,
     active: [],
     size: 80,
+    positions: {},
   },
   stylesheets: [
     `.pear-dancers {
@@ -35,11 +36,16 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
         invisible on the black theme, so the "shadow" is a lit floor spot instead). */
      .pear-dancer {
        position: relative;
+       pointer-events: auto;
+       cursor: grab;
+       user-select: none;
+       touch-action: none;
        background-repeat: no-repeat;
        image-rendering: auto;
        -webkit-box-reflect: below 0 linear-gradient(transparent 78%, rgba(255, 255, 255, 0.16));
      }
-     /* Paused: dancers finish their move, settle on the rest pose, grey out and snooze. */
+     .pear-dancer.dragging { cursor: grabbing; z-index: 1; }
+     /* Paused: dancers freeze where they are, grey out and snooze. */
      .pear-dancer { transition: filter 400ms ease, opacity 400ms ease; }
      .pear-dancers[data-state='paused'] .pear-dancer {
        filter: grayscale(0.85) brightness(0.7);

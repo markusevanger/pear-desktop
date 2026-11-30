@@ -464,6 +464,7 @@
       "description": "Dancing animals above the player bar that dance to the beat. Add your own spritesheets to the dancers folder",
       "menu": {
         "open-folder": "Open dancers folder",
+        "reset-positions": "Reset positions",
         "size": "Size"
       },
       "name": "Dancers"

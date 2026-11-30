@@ -45,6 +45,12 @@ export const menu = async (
       })),
     },
     {
+      label: t('plugins.dancers.menu.reset-positions'),
+      click() {
+        ctx.setConfig({ positions: {} });
+      },
+    },
+    {
       label: t('plugins.dancers.menu.open-folder'),
       async click() {
         await mkdir(dancersFolder(), { recursive: true });

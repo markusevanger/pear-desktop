@@ -76,6 +76,7 @@ const syncDancers = async () => {
     const el = document.createElement('div');
     el.className = 'pear-dancer';
     el.title = manifest.name;
+    makeDraggable(el, manifest.name);
     stage().append(el);
     state.dancers.set(manifest.name, {
       manifest,
@@ -103,8 +104,52 @@ const layout = () => {
       backgroundSize: `${m.cols * m.frameWidth * scale}px ${rows * m.frameHeight * scale}px`,
     });
     dancer.frame = -1; // force a reposition at the new scale
+    place(dancer.el, state.config?.positions?.[dancer.manifest.name]);
   }
 };
+
+// A dragged dancer is fixed at its saved spot (fractions of the window, kept on screen);
+// the others stay in the default row.
+const place = (el: HTMLElement, spot?: { x: number; y: number }) => {
+  if (!spot) {
+    Object.assign(el.style, { position: '', left: '', top: '' });
+    return;
+  }
+  const maxX = Math.max(0, innerWidth - el.offsetWidth);
+  const maxY = Math.max(0, innerHeight - el.offsetHeight);
+  Object.assign(el.style, {
+    position: 'fixed',
+    left: `${Math.min(maxX, Math.max(0, spot.x * innerWidth))}px`,
+    top: `${Math.min(maxY, Math.max(0, spot.y * innerHeight))}px`,
+  });
+};
+
+// Free drag: pick a dancer up anywhere, drop it anywhere; the spot is saved on drop.
+const makeDraggable = (el: HTMLElement, name: string) => {
+  el.addEventListener('pointerdown', (down) => {
+    if (down.button !== 0) return;
+    down.preventDefault();
+    el.setPointerCapture(down.pointerId);
+    const rect = el.getBoundingClientRect();
+    const dx = down.clientX - rect.left;
+    const dy = down.clientY - rect.top;
+    el.classList.add('dragging');
+    const move = (e: PointerEvent) =>
+      place(el, { x: (e.clientX - dx) / innerWidth, y: (e.clientY - dy) / innerHeight });
+    const drop = () => {
+      el.classList.remove('dragging');
+      el.removeEventListener('pointermove', move);
+      const box = el.getBoundingClientRect();
+      const positions = { ...state.config?.positions, [name]: { x: box.left / innerWidth, y: box.top / innerHeight } };
+      void state.ctx?.setConfig({ positions });
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', drop, { once: true });
+    el.addEventListener('pointercancel', drop, { once: true });
+  });
+};
+
+const onResize = () => layout();
 
 const loadSheet = async (dancer: Dancer) => {
   if (dancer.loaded || !state.ctx) return;
@@ -228,6 +273,7 @@ export const renderer = createRenderer<object, DancersConfig>({
     state.config = await ctx.getConfig();
     state.running = true;
     document.addEventListener('peard:audio-can-play', onAudioCanPlay, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
     await syncDancers();
     startLoop();
   },
@@ -239,6 +285,7 @@ export const renderer = createRenderer<object, DancersConfig>({
   stop() {
     state.running = false;
     document.removeEventListener('peard:audio-can-play', onAudioCanPlay);
+    window.removeEventListener('resize', onResize);
     cancelAnimationFrame(state.frame);
     clearTimeout(state.idle);
     if (state.source && state.analyser) state.source.disconnect(state.analyser);
