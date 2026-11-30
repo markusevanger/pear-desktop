@@ -6,7 +6,10 @@ import { createPlugin } from '@/utils';
 
 const PAGES = '#browse-page, #search-page';
 const EASE_GEORG = 'cubic-bezier(0.23, 0.82, 0.38, 1.01)';
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+// Called lazily: plugin files are also evaluated in the main process (for metadata),
+// where browser globals like matchMedia don't exist. Top-level browser calls crash startup.
+const prefersReducedMotion = () =>
+  matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const isWatch = (url: string | null | undefined) =>
   !!url && new URL(url).pathname.startsWith('/watch');
@@ -16,7 +19,7 @@ const onEntryChange = (event: Event) => {
   const from = (event as Event & { from?: NavigationHistoryEntry }).from?.url;
   const to = nav.currentEntry?.url;
   // /watch is the player page: opening/closing it or changing songs isn't a page change.
-  if (reducedMotion.matches || isWatch(to) || isWatch(from)) return;
+  if (prefersReducedMotion() || isWatch(to) || isWatch(from)) return;
 
   // YTM commits the URL around when it swaps the page in; give it two frames to render.
   requestAnimationFrame(() =>
