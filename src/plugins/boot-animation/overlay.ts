@@ -2,8 +2,10 @@
 // it's part of the window's first paint and never delays launch.
 //
 // Story (~2.2s):
-//   0     - 0.55s  a pixel music note draws itself, pixel by pixel (bottom-left -> top-right)
-//   0.55  - 0.75s  the note hops once; that beat sends a burst of equalizer bars out from the center
+//   0     - 0.55s  a pixel music note draws itself, pixel by pixel (bottom-left -> top-right),
+//                  each pixel flashing a color before settling to white
+//   0.55  - 0.75s  the note hops; that beat sends a burst of equalizer bars out from the center.
+//                  From then on it bobs one pixel per beat and puffs out a tiny floating note
 //   0.75  - 1.6s   bars dance, loudest in the middle; then they settle to single blocks
 //   1.8   - 2.2s   the black screen dissolves into pixel tiles from the center outward, revealing
 //                  the app; the note's pixels and the bars blink out in a random dither.
@@ -19,6 +21,11 @@ const MAX_BLOCKS = 10;
 const TILE = 32; // dissolve tile size
 
 const DRAW_MS = 550;
+const BEAT_MS = 380; // after the first hop: the note bobs and sends a little note per beat
+const SPARKLE_MS = 160; // freshly drawn pixels flash a color before settling to white
+// Tiny eighth note (3px pixels) that floats out of the big note's head on each beat.
+const MINI = ['..##.', '..#.#', '..#..', '###..', '###..'];
+const MINI_CELL = 3;
 const HOP_AT = 550;
 const SETTLE_AT = 1600;
 const EXIT_AT = 1800;
@@ -35,6 +42,8 @@ const STYLE = `
   }
   .note { position: relative; width: ${12 * CELL}px; height: ${12 * CELL}px; }
   .px { position: absolute; width: ${CELL}px; height: ${CELL}px; background: #fff; }
+  .mini { position: absolute; width: ${5 * MINI_CELL}px; height: ${5 * MINI_CELL}px; }
+  .mini i { position: absolute; width: ${MINI_CELL}px; height: ${MINI_CELL}px; background: #fff; }
   .bars { display: flex; align-items: flex-end; gap: 4px; height: ${BLOCK * MAX_BLOCKS}px; }
   .bar {
     width: 8px; height: ${BLOCK - 2}px;
@@ -110,33 +119,71 @@ const play = (host: HTMLElement) => {
     px.style.top = `${y * CELL}px`;
     px.style.opacity = '0';
     note.append(px);
-    return { px, order };
+    return { px, order, shownAt: -1 };
   });
   const drawStep = DRAW_MS / pixels.length;
 
+  const minis: HTMLElement[] = [];
+  const miniMarkup = MINI.flatMap((row, y) =>
+    [...row].map((c, x) => (c === '#' ? `<i style="left:${x * MINI_CELL}px;top:${y * MINI_CELL}px"></i>` : '')),
+  ).join('');
+  // Pops a tiny note out of the big note's head and lets it drift up and away in whole
+  // pixels (steps), swaying, then blink out.
+  const emitMini = (beat: number) => {
+    const mini = document.createElement('div');
+    mini.className = 'mini';
+    mini.innerHTML = miniMarkup;
+    mini.style.left = `${9 * CELL}px`;
+    mini.style.top = `${1 * CELL}px`;
+    note.append(mini);
+    minis.push(mini);
+    const side = beat % 2 ? 1 : -1;
+    const dx = 18 + (beat * 13) % 22;
+    mini.animate(
+      [
+        { transform: 'translate(0, 0)', opacity: 1 },
+        { transform: `translate(${dx * 0.5}px, -24px)`, opacity: 1, offset: 0.4 },
+        { transform: `translate(${dx + side * 6}px, -48px)`, opacity: 1, offset: 0.75 },
+        { transform: `translate(${dx}px, -66px)`, opacity: 0 },
+      ],
+      { duration: 900, easing: 'steps(14, jump-none)', fill: 'forwards' },
+    ).finished.then(() => mini.remove(), () => mini.remove());
+  };
+
   const start = performance.now();
-  let hopped = false;
+  let lastBeat = -1;
   let exitAt = 0;
 
   const frame = (now: number) => {
     const ms = now - start;
 
-    // Beat 1: draw the note pixel by pixel.
-    for (const { px, order } of pixels) {
-      if (px.style.opacity === '0' && ms >= order * drawStep && !exitAt) px.style.opacity = '1';
+    // Beat 1: draw the note pixel by pixel; each new pixel flashes a color (the hue sweeps
+    // along the stroke) and then settles to white, like a glowing pen trail.
+    for (const pixel of pixels) {
+      if (pixel.shownAt < 0 && ms >= pixel.order * drawStep && !exitAt) {
+        pixel.shownAt = ms;
+        pixel.px.style.opacity = '1';
+        pixel.px.style.background = `hsl(${200 + (pixel.order / pixels.length) * 160} 95% 65%)`;
+      } else if (pixel.shownAt >= 0 && ms - pixel.shownAt > SPARKLE_MS && pixel.px.style.background !== 'rgb(255, 255, 255)') {
+        pixel.px.style.background = '#fff';
+      }
     }
 
-    // Beat 2: the hop (in whole pixels, no squash).
-    if (!hopped && ms >= HOP_AT) {
-      hopped = true;
+    // Beat 2+: the first beat is a big hop; every beat after is a 1-pixel bob. Each beat
+    // also sends a little note floating off. All movement in whole pixels, no squash.
+    const beat = ms >= HOP_AT ? Math.floor((ms - HOP_AT) / BEAT_MS) : -1;
+    if (beat > lastBeat && !exitAt) {
+      lastBeat = beat;
+      const lift = beat === 0 ? CELL * 2 : CELL;
       note.animate(
         [
           { transform: 'translateY(0)' },
-          { transform: `translateY(-${CELL * 2}px)` },
+          { transform: `translateY(-${lift}px)` },
           { transform: 'translateY(0)' },
         ],
-        { duration: 220, easing: 'steps(6, jump-none)' },
+        { duration: beat === 0 ? 220 : 180, easing: `steps(${beat === 0 ? 6 : 4}, jump-none)` },
       );
+      if (ms < SETTLE_AT || !ready()) emitMini(beat);
     }
 
     // Beat 3: bars burst from the center after the hop, dance, then settle.
@@ -162,7 +209,7 @@ const play = (host: HTMLElement) => {
       for (const { px } of pixels) {
         if (px.style.opacity !== '0' && Math.random() < p * 0.35) px.style.opacity = '0';
       }
-      for (const bar of bars) {
+      for (const bar of [...bars, ...minis]) {
         if (bar.style.opacity !== '0' && Math.random() < p * 0.35) bar.style.opacity = '0';
       }
       if (p >= 1) return host.remove();
