@@ -1,14 +1,8 @@
-import { romanize as romanizeThaiFrag } from '@dehoist/romanize-thai';
-import Sanscript from '@indic-transliteration/sanscript';
 import { sify, tify } from 'chinese-conv';
-import { romanize as esHangulRomanize } from 'es-hangul';
-import hanja from 'hanja';
 import Kuroshiro from 'kuroshiro';
 import KuromojiAnalyzer from 'kuroshiro-analyzer-kuromoji';
 import lazyVar from 'lazy-var';
-import { pinyin } from 'pinyin-pro';
 import { render } from 'solid-js/web';
-import { detect } from 'tinyld';
 
 import { waitForElement } from '@/utils/wait-for-element';
 
@@ -161,22 +155,8 @@ const hasJapanese = (lines: string[]) =>
     (line) => Kuroshiro.Util.hasKana(line) || shinjitaiRegex.test(line),
   );
 
-// tests for Hangul characters, sufficient for our use case
-const hasKorean = (lines: string[]) =>
-  lines.some((line) => /[ㄱ-ㅎㅏ-ㅣ가-힣]+/.test(line));
-
 const hasChinese = (lines: string[]) =>
   lines.some((line) => /[\u4E00-\u9FFF]+/.test(line));
-
-// https://en.wikipedia.org/wiki/Thai_(Unicode_block)
-const hasThai = (lines: string[]) =>
-  lines.some((line) => /[\u0E00-\u0E7F]+/.test(line));
-
-const hasBengali = (lines: string[]) =>
-  lines.some((line) => /[\u0980-\u09FF]+/.test(line));
-
-const hasHindi = (lines: string[]) =>
-  lines.some((line) => /[\u0900-\u097F]+/.test(line));
 
 export const romanizeJapanese = async (line: string) =>
   (await kuroshiro.get()).convert(line, {
@@ -184,81 +164,24 @@ export const romanizeJapanese = async (line: string) =>
     mode: 'spaced',
   }) ?? line;
 
-export const romanizeHangul = (line: string) =>
-  esHangulRomanize(hanja.translate(line, 'SUBSTITUTION'));
-
-export const romanizeChinese = (line: string) => {
-  return line.replaceAll(/[\u4E00-\u9FFF]+/g, (match) => {
-    return pinyin(match, { separator: ' ' });
-  });
-};
-
-const thaiSegmenter = Intl.Segmenter.supportedLocalesOf('th').includes('th')
-  ? new Intl.Segmenter('th', { granularity: 'word' })
-  : null;
-
-export const romanizeThai = (line: string) => {
-  if (!thaiSegmenter) return romanizeThaiFrag(line);
-
-  const segments = Array.from(thaiSegmenter.segment(line));
-  const latin = segments
-    .map((segment) =>
-      segment.isWordLike
-        ? romanizeThaiFrag(segment.segment)
-        : segment.segment.trim(),
-    )
-    .join(' ')
-    .trim();
-
-  return latin;
-};
-
-export const romanizeBengali = (line: string) => {
-  try {
-    let out = Sanscript.t(line, 'bengali', 'iast');
-    out = out.normalize('NFD');
-    out = out.replace(/[\u0300-\u036f]/g, '');
-    out = out.replace(/[\u09BC\u09BE-\u09CD]/g, '');
-    return out.toLowerCase();
-  } catch {
-    return line;
-  }
-};
-
-export const romanizeHindi = (line: string) => {
-  try {
-    let out = Sanscript.t(line, 'devanagari', 'iast');
-    out = out.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); // strip accents
-    return out.replace(/[^a-zA-Z\s]/g, '') || line; // remove any remaining symbols
-  } catch {
-    return line;
-  }
-};
-
-const handlers: Record<string, (line: string) => Promise<string> | string> = {
-  ja: romanizeJapanese,
-  ko: romanizeHangul,
-  zh: romanizeChinese,
-  th: romanizeThai,
-  bn: romanizeBengali,
-  hi: romanizeHindi,
+// Fork: everything except Japanese runs in the main process (see ../romanize.ts), where
+// the ~2 MB of romanization libraries load lazily instead of inflating the injected script.
+type Invoke = (channel: string, ...args: unknown[]) => Promise<unknown>;
+let invokeBackend: Invoke | null = null;
+export const setRomanizeBackend = (invoke: Invoke) => {
+  invokeBackend = invoke;
 };
 
 export const romanize = async (line: string) => {
-  const lang = detect(line);
+  if (!invokeBackend) return line;
+  const result = (await invokeBackend('synced-lyrics:romanize', line)) as {
+    lang: string;
+    text: string | null;
+  };
+  if (result.lang === 'ja') return romanizeJapanese(line);
+  if (result.text !== null) return result.text;
 
-  const handler = handlers[lang];
-  if (handler) {
-    return handler(line);
-  }
-
-  // fallback
+  // fallback, same order as before: Japanese first, then the rest in the backend
   if (hasJapanese([line])) line = await romanizeJapanese(line);
-  if (hasKorean([line])) line = romanizeHangul(line);
-  if (hasChinese([line])) line = romanizeChinese(line);
-  if (hasThai([line])) line = romanizeThai(line);
-  if (hasBengali([line])) line = romanizeBengali(line);
-  if (hasHindi([line])) line = romanizeHindi(line);
-
-  return line;
+  return (await invokeBackend('synced-lyrics:romanize-fallback', line)) as string;
 };

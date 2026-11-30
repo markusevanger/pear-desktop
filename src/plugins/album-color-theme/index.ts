@@ -4,9 +4,12 @@ import { FastAverageColor } from 'fast-average-color';
 import { t } from '@/i18n';
 import { createPlugin } from '@/utils';
 
+import { extractPalette } from './palette';
 import style from './style.css?inline';
 
 const COLOR_KEY = '--ytmusic-album-color';
+const PALETTE_A_KEY = '--ytmusic-album-color-a';
+const PALETTE_B_KEY = '--ytmusic-album-color-b';
 const DARK_COLOR_KEY = '--ytmusic-album-color-dark';
 const RATIO_KEY = '--ytmusic-album-color-ratio';
 
@@ -101,6 +104,8 @@ export default createPlugin({
       (this as Renderer).onConfigChange(config);
 
       const fastAverageColor = new FastAverageColor();
+      // Bumped per track; async results from an older track are dropped.
+      let currentTrack = 0;
 
       document.addEventListener('videodatachange', async (event) => {
         if (event.detail.name !== 'dataloaded') return;
@@ -109,6 +114,25 @@ export default createPlugin({
         const thumbnail =
           playerResponse?.videoDetails?.thumbnail?.thumbnails?.at(0);
         if (!thumbnail) return;
+        const track = ++currentTrack;
+
+        // Palette runs on its own so it never delays the main color.
+        extractPalette(thumbnail.url)
+          .catch((err) => {
+            console.error(err);
+            return null;
+          })
+          .then((palette) => {
+            if (track !== currentTrack) return;
+            const style = document.documentElement.style;
+            if (palette) {
+              style.setProperty(PALETTE_A_KEY, palette[0].join(', '));
+              style.setProperty(PALETTE_B_KEY, palette[1].join(', '));
+            } else {
+              style.removeProperty(PALETTE_A_KEY);
+              style.removeProperty(PALETTE_B_KEY);
+            }
+          });
 
         const albumColor = await fastAverageColor
           .getColorAsync(thumbnail.url)
@@ -116,6 +140,7 @@ export default createPlugin({
             console.error(err);
             return null;
           });
+        if (track !== currentTrack) return;
 
         if (albumColor) {
           const target = Color(albumColor.hex);

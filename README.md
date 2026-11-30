@@ -4,6 +4,8 @@ Custom versjon av YT music desktop client. I utgangspunktet bare CSS endringer m
 
 <div align="center">
 
+<img src=".github/readme/rat.gif" height="120" alt="Dancing rat"> <img src=".github/readme/goose.gif" height="120" alt="Dancing goose">
+
 # :pear: Pear Desktop
 
 [![GitHub release](https://img.shields.io/github/release/pear-devs/pear-desktop.svg?style=for-the-badge)](https://github.com/pear-devs/pear-desktop/releases/)

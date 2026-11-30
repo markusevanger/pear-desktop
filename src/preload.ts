@@ -14,6 +14,10 @@ import {
   forceUnloadPreloadPlugin,
   loadAllPreloadPlugins,
 } from './loader/preload';
+import { showBootAnimation } from './plugins/boot-animation/overlay';
+
+// Fork: boot animation first, synchronously, so it's in the window's first paint.
+if (config.get('plugins.boot-animation.enabled' as never)) showBootAnimation();
 
 // @ts-expect-error dummy
 globalThis.customElements = { define() {} };

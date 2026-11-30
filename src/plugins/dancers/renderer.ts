@@ -1,0 +1,252 @@
+import { createRenderer } from '@/utils';
+
+import { BeatTracker, beatsPerLoop, frameAt, nextState, TempoLock, type DanceState } from './beat';
+
+import type { DancerManifest, DancersConfig } from './types';
+import type { RendererContext } from '@/types/contexts';
+
+// Dancers bottom-right, just above the progress bar, stepping through their spritesheets
+// in time with the music. Sheets load lazily: only for dancers that are switched on, and
+// only once music is playing.
+
+const BASS_LOW_HZ = 40;
+const BASS_HIGH_HZ = 160;
+const IDLE_POLL_MS = 500;
+
+type Dancer = {
+  manifest: DancerManifest;
+  el: HTMLElement;
+  cumulative: number[]; // end of each frame within the loop, 0..1
+  loopSeconds: number;
+  frame: number;
+  /** Position in the dance, in loops (fractional). Integers are the rest pose (frame 0). */
+  position: number;
+  loaded: boolean;
+  url: string | null;
+};
+
+const state = {
+  ctx: null as RendererContext<DancersConfig> | null,
+  config: null as DancersConfig | null,
+  manifests: null as DancerManifest[] | null,
+  dancers: new Map<string, Dancer>(),
+  stage: null as HTMLElement | null,
+  analyser: null as AnalyserNode | null,
+  source: null as MediaElementAudioSourceNode | null,
+  bins: null as Float32Array<ArrayBuffer> | null,
+  tracker: new BeatTracker(),
+  frame: 0,
+  idle: 0,
+  dance: 'resting' as DanceState,
+  songBpm: null as number | null,
+  silentSince: 0,
+  tempoLock: new TempoLock(),
+  lastSrc: '',
+  lastTick: 0,
+  running: false,
+};
+
+const video = () => document.querySelector('video');
+
+const stage = () => {
+  if (state.stage?.isConnected) return state.stage;
+  const el = document.createElement('div');
+  el.className = 'pear-dancers';
+  document.body.append(el);
+  state.stage = el;
+  return el;
+};
+
+// Dancers that are switched on get an element; their sheet is fetched on first need.
+const syncDancers = async () => {
+  if (!state.config || !state.ctx) return;
+  state.manifests ??= (await state.ctx.ipc.invoke('dancers:list')) as DancerManifest[];
+  const wanted = new Set(state.config.active);
+  for (const [name, dancer] of state.dancers) {
+    if (wanted.has(name)) continue;
+    dancer.el.remove();
+    if (dancer.url) URL.revokeObjectURL(dancer.url);
+    state.dancers.delete(name);
+  }
+  for (const manifest of state.manifests) {
+    if (!wanted.has(manifest.name) || state.dancers.has(manifest.name)) continue;
+    const delays = manifest.delaysCs.map((cs) => (cs > 1 ? cs : 10));
+    const total = delays.reduce((a, b) => a + b, 0);
+    let acc = 0;
+    const el = document.createElement('div');
+    el.className = 'pear-dancer';
+    el.title = manifest.name;
+    stage().append(el);
+    state.dancers.set(manifest.name, {
+      manifest,
+      el,
+      cumulative: delays.map((d) => (acc += d) / total),
+      loopSeconds: total / 100,
+      frame: -1,
+      position: 0,
+      loaded: false,
+      url: null,
+    });
+  }
+  layout();
+};
+
+const layout = () => {
+  const size = state.config?.size ?? 80;
+  for (const dancer of state.dancers.values()) {
+    const m = dancer.manifest;
+    const scale = size / m.frameHeight;
+    const rows = Math.ceil(m.frames / m.cols);
+    Object.assign(dancer.el.style, {
+      width: `${m.frameWidth * scale}px`,
+      height: `${size}px`,
+      backgroundSize: `${m.cols * m.frameWidth * scale}px ${rows * m.frameHeight * scale}px`,
+    });
+    dancer.frame = -1; // force a reposition at the new scale
+  }
+};
+
+const loadSheet = async (dancer: Dancer) => {
+  if (dancer.loaded || !state.ctx) return;
+  dancer.loaded = true;
+  const bytes = (await state.ctx.ipc.invoke('dancers:sprite', dancer.manifest.name)) as Uint8Array | null;
+  if (!bytes) return;
+  dancer.url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/webp' }));
+  dancer.el.style.backgroundImage = `url("${dancer.url}")`;
+};
+
+// Bass energy as linear power. The analyser's byte/dB data is log-compressed: over sustained
+// bass a kick only nudges it ~10%, which drowns kicks. In linear power a kick is a big jump.
+const bassEnergy = () => {
+  const { analyser, bins } = state;
+  if (!analyser || !bins) return 0;
+  analyser.getFloatFrequencyData(bins);
+  const binHz = analyser.context.sampleRate / 2 / bins.length;
+  let sum = 0;
+  for (let b = Math.floor(BASS_LOW_HZ / binHz); b <= Math.ceil(BASS_HIGH_HZ / binHz); b++) {
+    sum += 10 ** (bins[b] / 10); // dB -> power
+  }
+  return sum;
+};
+
+// Speed is constant: the dancer's own pace until TempoLock locks the song's tempo, then the
+// song's, switched instantly (and again only if the song noticeably changes tempo). No
+// nudging onto the beat and no catch-up moves: any of those reads as speeding up/slowing down.
+// Short quiet moments keep dancing; only this much continuous silence makes them rest.
+const REST_AFTER_SILENCE_MS = 1500;
+
+const showFrame = (dancer: Dancer) => {
+  const frame = frameAt(dancer.cumulative, dancer.position);
+  if (frame === dancer.frame) return;
+  dancer.frame = frame;
+  const m = dancer.manifest;
+  const scale = (state.config?.size ?? 80) / m.frameHeight;
+  const x = (frame % m.cols) * m.frameWidth * scale;
+  const y = Math.floor(frame / m.cols) * m.frameHeight * scale;
+  dancer.el.style.backgroundPosition = `-${x}px -${y}px`;
+};
+
+// Each dancer keeps its own position and only changes speed (and gets nudged onto the beat),
+// so switching between states never makes it jump frames.
+//   dancing   music playing: one constant speed per song (TempoLock), switched instantly
+//   resting   1.5s+ of silence: holds its current frame
+//   paused    holds its current frame, plus the paused look (CSS: dimmed, "z z")
+const tick = (now: number) => {
+  state.frame = 0;
+  if (!state.running) return;
+  const dt = state.lastTick ? Math.min(0.1, (now - state.lastTick) / 1000) : 0;
+  state.lastTick = now;
+  const playing = !!video() && !video()!.paused;
+  state.tracker.update(now / 1000, playing ? bassEnergy() : 0, playing);
+  // Silence only counts after it has lasted a while.
+  if (playing && state.tracker.silent) state.silentSince ||= now;
+  else state.silentSince = 0;
+  const longSilence = state.silentSince > 0 && now - state.silentSince > REST_AFTER_SILENCE_MS;
+  state.dance = nextState({ silent: longSilence }, playing);
+  if (playing) state.songBpm = state.tempoLock.update(now / 1000, state.tracker);
+  const el = stage();
+  el.dataset.state = state.dance;
+  // Live readout for inspecting/tuning: tempo, beat confidence, loudness.
+  el.dataset.bpm = String(Math.round(state.tracker.bpm));
+  el.dataset.songBpm = state.songBpm === null ? 'unlocked' : String(Math.round(state.songBpm));
+  el.dataset.confidence = state.tracker.confidence.toFixed(2);
+  el.dataset.level = state.tracker.level.toFixed(2);
+  el.dataset.periodicity = state.tracker.periodicity.toFixed(2);
+
+  for (const dancer of state.dancers.values()) {
+    if (playing && !dancer.loaded) void loadSheet(dancer);
+    if (state.dance === 'dancing') {
+      const span = state.songBpm ? beatsPerLoop(dancer.loopSeconds, state.songBpm) : 0;
+      const speed = span ? state.songBpm! / 60 / span : 1 / dancer.loopSeconds;
+      dancer.position += speed * dt;
+    }
+    // resting / paused: hold the current frame (pause look comes from CSS).
+    showFrame(dancer);
+  }
+
+  if (playing) {
+    state.frame = requestAnimationFrame(tick);
+  } else {
+    // Paused: frames are frozen, check back cheaply.
+    state.lastTick = 0;
+    state.idle = window.setTimeout(() => (state.frame = requestAnimationFrame(tick)), IDLE_POLL_MS);
+  }
+};
+
+const startLoop = () => {
+  cancelAnimationFrame(state.frame);
+  clearTimeout(state.idle);
+  if (state.running && state.dancers.size) state.frame = requestAnimationFrame(tick);
+};
+
+const onAudioCanPlay = (e: CustomEvent<Compressor>) => {
+  const { audioContext, audioSource } = e.detail;
+  if (state.source !== audioSource) {
+    if (state.source && state.analyser) state.source.disconnect(state.analyser);
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0;
+    audioSource.connect(analyser);
+    state.analyser = analyser;
+    state.source = audioSource;
+    state.bins = new Float32Array(analyser.frequencyBinCount);
+  }
+  // New track (not a seek within the same one): relearn and re-lock its tempo.
+  const src = document.querySelector('video')?.src ?? '';
+  if (src !== state.lastSrc) {
+    state.lastSrc = src;
+    state.tracker.reset();
+    state.tempoLock.reset();
+    state.songBpm = null;
+  }
+  startLoop();
+};
+
+export const renderer = createRenderer<object, DancersConfig>({
+  async start(ctx) {
+    state.ctx = ctx;
+    state.config = await ctx.getConfig();
+    state.running = true;
+    document.addEventListener('peard:audio-can-play', onAudioCanPlay, { passive: true });
+    await syncDancers();
+    startLoop();
+  },
+  async onConfigChange(config) {
+    state.config = config;
+    await syncDancers();
+    startLoop();
+  },
+  stop() {
+    state.running = false;
+    document.removeEventListener('peard:audio-can-play', onAudioCanPlay);
+    cancelAnimationFrame(state.frame);
+    clearTimeout(state.idle);
+    if (state.source && state.analyser) state.source.disconnect(state.analyser);
+    state.source = null;
+    state.analyser = null;
+    for (const dancer of state.dancers.values()) if (dancer.url) URL.revokeObjectURL(dancer.url);
+    state.dancers.clear();
+    state.stage?.remove();
+    state.stage = null;
+  },
+});
