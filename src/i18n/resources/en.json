@@ -705,6 +705,10 @@
       },
       "name": "Notifications"
     },
+    "page-cache": {
+      "description": "Keeps albums, artists and mixes you've opened on disk so they open instantly next time, and preloads a card when you hover it",
+      "name": "Page Cache"
+    },
     "page-transition": {
       "description": "Smoothly zooms the page in when opening an album, artist, playlist or search",
       "name": "Page Transition"
