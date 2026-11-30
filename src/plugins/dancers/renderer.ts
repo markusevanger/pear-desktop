@@ -40,6 +40,7 @@ const state = {
   dance: 'resting' as DanceState,
   songBpm: null as number | null,
   silentSince: 0,
+  groupBeats: 0,
   tempoLock: new TempoLock(),
   lastSrc: '',
   lastTick: 0,
@@ -175,11 +176,12 @@ const bassEnergy = () => {
   return sum;
 };
 
-// Speed is constant: the dancer's own pace until TempoLock locks the song's tempo, then the
-// song's, switched instantly (and again only if the song noticeably changes tempo). No
-// nudging onto the beat and no catch-up moves: any of those reads as speeding up/slowing down.
+// Speed is constant: a neutral tempo until TempoLock locks the song's tempo, then the song's,
+// switched instantly (and again only if the song noticeably changes tempo). No nudging onto
+// the beat and no catch-up moves: any of those reads as speeding up/slowing down.
 // Short quiet moments keep dancing; only this much continuous silence makes them rest.
 const REST_AFTER_SILENCE_MS = 1500;
+const NEUTRAL_BPM = 120; // group tempo until the song's tempo locks
 
 const showFrame = (dancer: Dancer) => {
   const frame = frameAt(dancer.cumulative, dancer.position);
@@ -219,13 +221,13 @@ const tick = (now: number) => {
   el.dataset.level = state.tracker.level.toFixed(2);
   el.dataset.periodicity = state.tracker.periodicity.toFixed(2);
 
+  // One shared beat count for the whole group: every loop starts on the same downbeats
+  // (loop lengths are powers of two, so they keep coinciding). It runs at the locked song
+  // tempo, or a neutral 120 BPM until the tempo locks, and stands still when resting/paused.
+  const groupBpm = state.songBpm ?? NEUTRAL_BPM;
+  if (state.dance === 'dancing') state.groupBeats += (groupBpm / 60) * dt;
   for (const dancer of state.dancers.values()) {
-    if (state.dance === 'dancing') {
-      const span = state.songBpm ? beatsPerLoop(dancer.loopSeconds, state.songBpm) : 0;
-      const speed = span ? state.songBpm! / 60 / span : 1 / dancer.loopSeconds;
-      dancer.position += speed * dt;
-    }
-    // resting / paused: hold the current frame (pause look comes from CSS).
+    dancer.position = state.groupBeats / beatsPerLoop(dancer.loopSeconds, groupBpm);
     showFrame(dancer);
   }
 
@@ -273,6 +275,8 @@ export const renderer = createRenderer<object, DancersConfig>({
     state.config = await ctx.getConfig();
     state.running = true;
     document.addEventListener('peard:audio-can-play', onAudioCanPlay, { passive: true });
+    // Started after the audio was announced? Pick it up now instead of waiting a track.
+    if (window.peardAudio) onAudioCanPlay(new CustomEvent('peard:audio-can-play', { detail: window.peardAudio }));
     window.addEventListener('resize', onResize, { passive: true });
     await syncDancers();
     startLoop();

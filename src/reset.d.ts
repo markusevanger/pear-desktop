@@ -19,6 +19,8 @@ declare global {
   }
 
   interface Window {
+    /** Fork: the latest audio graph announced by 'peard:audio-can-play'. */
+    peardAudio?: Compressor;
     trustedTypes?: typeof trustedTypes;
     ipcRenderer: typeof electronIpcRenderer;
     mainConfig: typeof config;

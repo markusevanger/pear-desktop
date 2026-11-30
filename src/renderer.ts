@@ -331,6 +331,8 @@ async function onApiLoaded() {
   }
 
   const audioCanPlayEventDispatcher = () => {
+    // Fork: also keep it available, so plugins that start after the event still get audio.
+    window.peardAudio = { audioContext, audioSource };
     document.dispatchEvent(
       new CustomEvent('peard:audio-can-play', {
         detail: {

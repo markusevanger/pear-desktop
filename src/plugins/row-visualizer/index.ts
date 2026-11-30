@@ -234,6 +234,8 @@ export default createPlugin({
       document.addEventListener('peard:audio-can-play', onAudioCanPlay, {
         passive: true,
       });
+      // Started after the audio was announced? Pick it up now instead of waiting a track.
+      if (window.peardAudio) onAudioCanPlay(new CustomEvent('peard:audio-can-play', { detail: window.peardAudio }));
       schedule(false);
     },
 
