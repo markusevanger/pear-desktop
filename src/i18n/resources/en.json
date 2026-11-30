@@ -460,6 +460,14 @@
         }
       }
     },
+    "dancers": {
+      "description": "Dancing animals above the player bar that dance to the beat. Add your own spritesheets to the dancers folder",
+      "menu": {
+        "open-folder": "Open dancers folder",
+        "size": "Size"
+      },
+      "name": "Dancers"
+    },
     "disable-autoplay": {
       "description": "Makes song start in \"paused\" mode",
       "menu": {
