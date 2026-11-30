@@ -155,10 +155,24 @@ html:root {
    Same set as ROW_SELECTOR in the fork's row-visualizer plugin. */
 :is(ytmusic-responsive-list-item-renderer, ytmusic-multi-row-list-item-renderer, ytmusic-player-queue-item):is([play-button-state='playing'], [play-button-state='paused']),
 ytmusic-player-queue-item[selected] {
-  background: linear-gradient(90deg,
-    oklch(from var(--cover-a) 0.3 min(c, 0.12) h),
-    oklch(from var(--cover-b) 0.3 min(c, 0.12) h)) !important;
-  border-radius: 12px !important;
+  /* The highlight is a layer slightly larger than the row (::before with negative inset), so
+     compact rows (home "Quick picks") get breathing room around the cover without the row
+     itself changing size, which would make the list jump when a song becomes active. */
+  position: relative;
+  isolation: isolate;
+  overflow: visible !important;
+  background: transparent !important;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -6px -8px;
+    z-index: -1;
+    border-radius: 14px;
+    background: linear-gradient(90deg,
+      oklch(from var(--cover-a) 0.3 min(c, 0.12) h),
+      oklch(from var(--cover-b) 0.3 min(c, 0.12) h));
+    pointer-events: none;
+  }
   & .title, & .title * { color: #fff !important; font-weight: 600 !important; }
 }
 
