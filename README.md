@@ -1,3 +1,7 @@
+
+Custom versjon av YT music desktop client. I utgangspunktet bare CSS endringer men har balla på seg med visualizers etc etc :)
+
+
 <div align="center">
 
 # :pear: Pear Desktop
