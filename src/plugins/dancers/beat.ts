@@ -153,6 +153,18 @@ export class BeatTracker {
 }
 
 /**
+ * Shifts the dancers' beat count by at most half a beat so its whole beats fall on the
+ * tracker's (audio-aligned) beats. One-off, never continuous, so the speed never ramps.
+ * Octave-free: at double/half the tracker's tempo it aligns to every/every other beat.
+ */
+export const phaseAligned = (groupBeats: number, groupBpm: number, tracker: Pick<BeatTracker, 'beats' | 'bpm'>) => {
+  const ratio = 2 ** Math.round(Math.log2(groupBpm / tracker.bpm));
+  let error = tracker.beats * ratio - groupBeats;
+  error -= Math.round(error);
+  return groupBeats + error;
+};
+
+/**
  * The tempo the dancers use for a song. Locks once the tracker's tempo has been confident and
  * stable (within 2%) for 2.5s; after that it only swaps when the song noticeably changes tempo
  * (a confident, stable reading more than 15% off for 6s), never for a bridge or fill. No ramping: callers
@@ -251,8 +263,11 @@ export const stepWarp = (stepTimes: number[], span: number) => {
   const knots: [beat: number, time: number][] = [];
   const grid = stepTimes.length > span ? 0.5 : 1;
   for (const t of [...stepTimes].sort((a, b) => a - b)) {
-    const beat = (Math.round((t * span) / grid) * grid) % span;
-    if (!knots.some(([b]) => b === beat)) knots.push([beat, t]);
+    const raw = Math.round((t * span) / grid) * grid;
+    // A step near the loop's end rounds onto the next loop's first beat: move its time too,
+    // or that segment runs backwards and the wrap segment races through a whole extra loop.
+    const [beat, time] = raw >= span ? [raw - span, t - 1] : [raw, t];
+    if (!knots.some(([b]) => b === beat)) knots.push([beat, time]);
   }
   knots.sort((a, b) => a[0] - b[0]);
   if (knots.length < 2) return (beat: number) => beat / span;

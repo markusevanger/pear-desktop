@@ -80,7 +80,8 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
        border-radius: 50%;
        background: radial-gradient(closest-side, rgba(255, 255, 255, 0.14), transparent);
      }
-     body:has(ytmusic-app-layout[player-fullscreened]) .pear-dancers { display: none; }`,
+     /* Set by the renderer (a body:has() rule here restyled the whole page on every DOM change). */
+     .pear-dancers[data-fullscreen] { display: none; }`,
   ],
   menu,
   renderer,

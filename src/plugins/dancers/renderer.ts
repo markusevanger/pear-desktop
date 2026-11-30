@@ -1,6 +1,6 @@
 import { createRenderer } from '@/utils';
 
-import { BeatTracker, beatsPerLoop, frameAt, nextState, stepWarp, TempoLock, type DanceState } from './beat';
+import { BeatTracker, beatsPerLoop, frameAt, nextState, phaseAligned, stepWarp, TempoLock, type DanceState } from './beat';
 
 import type { DancerManifest, DancersConfig } from './types';
 import type { RendererContext } from '@/types/contexts';
@@ -45,13 +45,20 @@ const state = {
   silentSince: 0,
   booting: false,
   groupBeats: 0,
+  /** Re-align the beat count to the audio at the next confident moment (lock, swap, resume). */
+  alignPending: true,
   tempoLock: new TempoLock(),
   lastSrc: '',
   lastTick: 0,
+  lastReadout: 0,
   running: false,
 };
 
-const video = () => document.querySelector('video');
+// Cached: a document-wide querySelector per frame was a measurable cost on big pages.
+let videoEl: HTMLVideoElement | null = null;
+const video = () => (videoEl?.isConnected ? videoEl : (videoEl = document.querySelector('video')));
+let layoutEl: Element | null = null;
+const appLayout = () => (layoutEl?.isConnected ? layoutEl : (layoutEl = document.querySelector('ytmusic-app-layout')));
 
 const stage = () => {
   if (state.stage?.isConnected) return state.stage;
@@ -276,29 +283,54 @@ const tick = (now: number) => {
   if (!state.running) return;
   const dt = state.lastTick ? Math.min(0.1, (now - state.lastTick) / 1000) : 0;
   state.lastTick = now;
-  const playing = !!video() && !video()!.paused;
+  const playing = video()?.paused === false;
   state.tracker.update(now / 1000, playing ? bassEnergy() : 0, playing);
   // Silence only counts after it has lasted a while.
   if (playing && state.tracker.silent) state.silentSince ||= now;
   else state.silentSince = 0;
   const longSilence = state.silentSince > 0 && now - state.silentSince > REST_AFTER_SILENCE_MS;
   // During the boot intro they dance along regardless of playback.
+  const wasDancing = state.dance === 'dancing';
   state.dance = state.booting ? 'dancing' : nextState({ silent: longSilence }, playing);
-  if (playing) state.songBpm = state.tempoLock.update(now / 1000, state.tracker);
+  if (state.dance === 'dancing' && !wasDancing) state.alignPending = true;
+  if (playing) {
+    const bpm = state.tempoLock.update(now / 1000, state.tracker);
+    if (bpm !== state.songBpm) state.alignPending = true;
+    state.songBpm = bpm;
+  }
   const el = stage();
-  el.dataset.state = state.dance;
-  // Live readout for inspecting/tuning: tempo, beat confidence, loudness.
-  el.dataset.bpm = String(Math.round(state.tracker.bpm));
-  el.dataset.songBpm = state.songBpm === null ? 'unlocked' : String(Math.round(state.songBpm));
-  el.dataset.confidence = state.tracker.confidence.toFixed(2);
-  el.dataset.level = state.tracker.level.toFixed(2);
-  el.dataset.periodicity = state.tracker.periodicity.toFixed(2);
+  // Attribute writes only on change: each one is a DOM mutation YTM's observers and
+  // the style engine react to, and this runs every frame.
+  if (el.dataset.state !== state.dance) el.dataset.state = state.dance;
+  const fullscreen = !!appLayout()?.hasAttribute('player-fullscreened');
+  if (fullscreen !== 'fullscreen' in el.dataset) el.toggleAttribute('data-fullscreen', fullscreen);
+  // Live readout for inspecting/tuning (tempo, beat confidence, loudness), twice a second.
+  if (now - state.lastReadout > 500) {
+    state.lastReadout = now;
+    Object.assign(el.dataset, {
+      bpm: String(Math.round(state.tracker.bpm)),
+      songBpm: state.songBpm === null ? 'unlocked' : String(Math.round(state.songBpm)),
+      confidence: state.tracker.confidence.toFixed(2),
+      level: state.tracker.level.toFixed(2),
+      periodicity: state.tracker.periodicity.toFixed(2),
+    });
+  }
 
   // One shared beat count for the whole group; each dancer's detected steps are snapped to its
   // beats (stepWarp), so everyone lands their steps on the same beats. It runs at the locked song
   // tempo, or a neutral 120 BPM until the tempo locks, and stands still when resting/paused.
   const groupBpm = state.songBpm ?? NEUTRAL_BPM;
-  if (state.dance === 'dancing') state.groupBeats += (groupBpm / 60) * dt;
+  if (state.dance === 'dancing') {
+    const before = state.groupBeats;
+    state.groupBeats += (groupBpm / 60) * dt;
+    // The locked tempo is a hair off the real one; re-align every 8 beats so it can't drift.
+    if (Math.floor(state.groupBeats / 8) !== Math.floor(before / 8)) state.alignPending = true;
+  }
+  // Tempo alone isn't enough: snap the count onto where the beats actually fall.
+  if (state.alignPending && state.dance === 'dancing' && state.songBpm !== null && state.tracker.confidence > 0.6) {
+    state.groupBeats = phaseAligned(state.groupBeats, groupBpm, state.tracker);
+    state.alignPending = false;
+  }
   for (const dancer of state.dancers.values()) {
     // Steps land on the shared beats: beat-within-loop -> loop time via the step warp.
     const span = beatsPerLoop(dancer.loopSeconds, groupBpm);
@@ -335,7 +367,7 @@ const onAudioCanPlay = (e: CustomEvent<Compressor>) => {
     state.bins = new Float32Array(analyser.frequencyBinCount);
   }
   // New track (not a seek within the same one): relearn and re-lock its tempo.
-  const src = document.querySelector('video')?.src ?? '';
+  const src = video()?.src ?? '';
   if (src !== state.lastSrc) {
     state.lastSrc = src;
     state.tracker.reset();
