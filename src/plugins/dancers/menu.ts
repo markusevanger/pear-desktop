@@ -23,8 +23,10 @@ export const menu = async (
       label: dancer.name,
       type: 'checkbox' as const,
       checked: config.active.includes(dancer.name),
-      click(item: { checked: boolean }) {
-        const active = new Set(config.active);
+      // Read the config at click time: the menu isn't rebuilt between clicks, so the
+      // `config` captured above is stale and would undo earlier toggles.
+      async click(item: { checked: boolean }) {
+        const active = new Set((await ctx.getConfig()).active);
         if (item.checked) active.add(dancer.name);
         else active.delete(dancer.name);
         ctx.setConfig({ active: [...active] });
