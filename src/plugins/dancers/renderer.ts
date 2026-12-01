@@ -78,8 +78,8 @@ const state = {
   lastIdCheck: 0,
   /** The vibe the shown dancers were picked for (kept until the next song's vibe is known). */
   shownVibe: null as Vibe | null,
-  /** Song id the one-at-a-time dancer was picked for. */
-  shownFor: null as string | null,
+  /** The dancer that's out, with One at a time on. */
+  current: null as string | null,
   prevEnergy: 0,
   /** media time - AudioContext time, smoothed (the song's clock, derived from the audio clock). */
   mediaOffset: null as number | null,
@@ -315,23 +315,26 @@ const saveVibe = (id: string, vibe: Vibe) => {
 // Auto pick by vibe: only dancers matching the song's vibe are out (CSS fades the others).
 // One at a time: the song's dancer is fixed by its id (same dancer on replays, varies by song).
 const hash = (text: string) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-const applyVibe = (fromMenu = false) => {
+// Why the line-up is being picked: a new song, its vibe got measured, or a menu change.
+type PickReason = 'song' | 'vibe' | 'menu';
+const applyVibe = (reason: PickReason) => {
   const config = state.config;
   const song = state.song;
-  // With auto pick on, keep the current line-up until the new song's vibe is known.
-  if (!fromMenu && config?.autoVibe && song && !song.vibe && state.shownVibe) return;
-  const vibe = song?.vibe ?? state.shownVibe;
-  state.shownVibe = vibe;
+  // Until the song's vibe is measured, go by the last known one.
+  if (song?.vibe) state.shownVibe = song.vibe;
   const dancers = [...state.dancers.values()];
   const manifests = dancers.map((d) => d.manifest);
-  let picked = config?.autoVibe ? pickForVibe(manifests, vibe, config.vibes) : manifests;
-  if (config?.oneAtATime && picked.length > 1) {
-    const key = song?.id ?? state.shownFor;
-    if (!key) picked = picked.slice(0, 1);
+  let picked = config?.autoVibe ? pickForVibe(manifests, state.shownVibe, config.vibes) : manifests;
+  if (config?.oneAtATime && picked.length) {
+    // A new song always brings a different dancer; a measured vibe only swaps if the current
+    // one doesn't fit it.
+    const current = reason === 'song' ? undefined : picked.find((m) => m.name === state.current);
+    if (current) picked = [current];
     else {
-      state.shownFor = key;
-      picked = [picked[hash(key) % picked.length]];
+      const others = picked.length > 1 ? picked.filter((m) => m.name !== state.current) : picked;
+      picked = [others[hash(song?.id ?? String(Date.now())) % others.length]];
     }
+    state.current = picked[0].name;
   }
   const names = new Set(picked.map((m) => m.name));
   for (const d of dancers) d.el.classList.toggle('off-vibe', !names.has(d.manifest.name));
@@ -505,15 +508,14 @@ const tick = (now: number) => {
     song.duration = video()?.duration || song.duration;
     if (!song.id) {
       song.id = videoId();
-      if (song.id && !state.config?.autoVibe) applyVibe(); // one at a time: new song, new dancer
       song.beats = song.id ? loadBeats(song.id) : null;
       song.period = song.beats ? beatPeriod(song.beats) : 0;
       const known = song.id ? loadVibe(song.id) : null;
       if (known) {
         song.vibe = known;
         song.vibeSettled = true;
-        applyVibe();
       }
+      if (song.id) applyVibe('song');
     }
     if (media !== null && song.duration && media > song.duration - 1.5) learnSong(song);
     // Vibe: measured ~20 times a second until it settles (bins were just filled by bassEnergy).
@@ -524,7 +526,7 @@ const tick = (now: number) => {
       const measured = song.meter.vibe();
       if (measured && measured.vibe !== song.vibe) {
         song.vibe = measured.vibe;
-        applyVibe();
+        applyVibe('vibe');
       }
       if (measured?.settled && song.id) {
         song.vibeSettled = true;
@@ -628,14 +630,14 @@ export const renderer = createRenderer<object, DancersConfig>({
     if (window.peardAudio) onAudioCanPlay(new CustomEvent('peard:audio-can-play', { detail: window.peardAudio }));
     window.addEventListener('resize', onResize, { passive: true });
     await syncDancers();
-    applyVibe(true);
+    applyVibe('menu');
     bootIntro();
     startLoop();
   },
   async onConfigChange(config) {
     state.config = config;
     await syncDancers();
-    applyVibe(true); // menu change: apply now
+    applyVibe('menu');
     startLoop();
   },
   stop() {
