@@ -19,6 +19,22 @@ export const menu = async (
   const dancers = await listDancers();
 
   return [
+    // Bulk on/off; refresh so the per-dancer checkboxes below show it right away.
+    {
+      label: t('plugins.dancers.menu.check-all'),
+      async click() {
+        await ctx.setConfig({ active: dancers.map((dancer) => dancer.name) });
+        await ctx.refresh();
+      },
+    },
+    {
+      label: t('plugins.dancers.menu.uncheck-all'),
+      async click() {
+        await ctx.setConfig({ active: [] });
+        await ctx.refresh();
+      },
+    },
+    { type: 'separator' as const },
     ...dancers.map((dancer) => ({
       label: dancer.name,
       type: 'checkbox' as const,
