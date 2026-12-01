@@ -153,18 +153,6 @@ export class BeatTracker {
 }
 
 /**
- * Shifts the dancers' beat count by at most half a beat so its whole beats fall on the
- * tracker's (audio-aligned) beats. One-off, never continuous, so the speed never ramps.
- * Octave-free: at double/half the tracker's tempo it aligns to every/every other beat.
- */
-export const phaseAligned = (groupBeats: number, groupBpm: number, tracker: Pick<BeatTracker, 'beats' | 'bpm'>) => {
-  const ratio = 2 ** Math.round(Math.log2(groupBpm / tracker.bpm));
-  let error = tracker.beats * ratio - groupBeats;
-  error -= Math.round(error);
-  return groupBeats + error;
-};
-
-/**
  * The tempo the dancers use for a song. Locks once the tracker's tempo has been confident and
  * stable (within 2%) for 2.5s; after that it only swaps when the song noticeably changes tempo
  * (a confident, stable reading more than 15% off for 6s), never for a bridge or fill. No ramping: callers

@@ -1,6 +1,6 @@
 import { createRenderer } from '@/utils';
 
-import { BeatTracker, beatsPerLoop, frameAt, nextState, phaseAligned, stepWarp, TempoLock, type DanceState } from './beat';
+import { BeatTracker, beatsPerLoop, frameAt, nextState, stepWarp, TempoLock, type DanceState } from './beat';
 
 import type { DancerManifest, DancersConfig } from './types';
 import type { RendererContext } from '@/types/contexts';
@@ -45,8 +45,6 @@ const state = {
   silentSince: 0,
   booting: false,
   groupBeats: 0,
-  /** Re-align the beat count to the audio at the next confident moment (lock, swap, resume). */
-  alignPending: true,
   tempoLock: new TempoLock(),
   lastSrc: '',
   lastTick: 0,
@@ -290,14 +288,8 @@ const tick = (now: number) => {
   else state.silentSince = 0;
   const longSilence = state.silentSince > 0 && now - state.silentSince > REST_AFTER_SILENCE_MS;
   // During the boot intro they dance along regardless of playback.
-  const wasDancing = state.dance === 'dancing';
   state.dance = state.booting ? 'dancing' : nextState({ silent: longSilence }, playing);
-  if (state.dance === 'dancing' && !wasDancing) state.alignPending = true;
-  if (playing) {
-    const bpm = state.tempoLock.update(now / 1000, state.tracker);
-    if (bpm !== state.songBpm) state.alignPending = true;
-    state.songBpm = bpm;
-  }
+  if (playing) state.songBpm = state.tempoLock.update(now / 1000, state.tracker);
   const el = stage();
   // Attribute writes only on change: each one is a DOM mutation YTM's observers and
   // the style engine react to, and this runs every frame.
@@ -320,17 +312,9 @@ const tick = (now: number) => {
   // beats (stepWarp), so everyone lands their steps on the same beats. It runs at the locked song
   // tempo, or a neutral 120 BPM until the tempo locks, and stands still when resting/paused.
   const groupBpm = state.songBpm ?? NEUTRAL_BPM;
-  if (state.dance === 'dancing') {
-    const before = state.groupBeats;
-    state.groupBeats += (groupBpm / 60) * dt;
-    // The locked tempo is a hair off the real one; re-align every 8 beats so it can't drift.
-    if (Math.floor(state.groupBeats / 8) !== Math.floor(before / 8)) state.alignPending = true;
-  }
-  // Tempo alone isn't enough: snap the count onto where the beats actually fall.
-  if (state.alignPending && state.dance === 'dancing' && state.songBpm !== null && state.tracker.confidence > 0.6) {
-    state.groupBeats = phaseAligned(state.groupBeats, groupBpm, state.tracker);
-    state.alignPending = false;
-  }
+  // Steady count, never snapped: snapping it onto the tracker's beat phase made visible
+  // frame jumps and often landed off the beat (the phase guess wobbles on real music).
+  if (state.dance === 'dancing') state.groupBeats += (groupBpm / 60) * dt;
   for (const dancer of state.dancers.values()) {
     // Steps land on the shared beats: beat-within-loop -> loop time via the step warp.
     const span = beatsPerLoop(dancer.loopSeconds, groupBpm);
