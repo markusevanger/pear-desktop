@@ -25,6 +25,8 @@ type Dancer = {
   cumulative: number[]; // end of each frame within the loop, 0..1
   loopSeconds: number;
   frame: number;
+  /** Frame it stopped on when the music went quiet (breathes around it), else null. */
+  restFrame: number | null;
   /** Position in the dance, in loops (fractional). Integers are the rest pose (frame 0). */
   position: number;
   /** Loop-time fractions where steps land; warp rebuilt when the loop's beat span changes. */
@@ -111,6 +113,7 @@ const syncDancers = async () => {
       cumulative,
       loopSeconds: total / 100,
       frame: -1,
+      restFrame: null,
       position: 0,
       // A step frame's start time within the loop (the moment the foot lands).
       stepTimes: (manifest.steps ?? []).map((f) => (f > 0 ? cumulative[f - 1] : 0)),
@@ -340,8 +343,17 @@ const bootIntro = () => {
   if (!document.getElementById('pear-boot-animation')) fly();
 };
 
-const showFrame = (dancer: Dancer) => {
-  const frame = frameAt(dancer.cumulative, dancer.position);
+// Quiet gap in the music: instead of freezing, each dancer breathes, one frame forward and
+// back around where it stopped, once per two beats of the song (or 0.8s before its tempo is known).
+const BREATH_FALLBACK_S = 0.8;
+const breathFrame = (dancer: Dancer, now: number) => {
+  dancer.restFrame ??= Math.max(0, dancer.frame);
+  const breath = state.songBpm ? 120 / state.songBpm : BREATH_FALLBACK_S;
+  const out = Math.floor(now / 1000 / breath) % 2;
+  return (dancer.restFrame + out) % dancer.manifest.frames;
+};
+
+const showFrame = (dancer: Dancer, frame = frameAt(dancer.cumulative, dancer.position)) => {
   if (frame === dancer.frame) return;
   dancer.frame = frame;
   const m = dancer.manifest;
@@ -453,7 +465,12 @@ const tick = (now: number) => {
     if (dancer.warp?.span !== span) dancer.warp = { span, at: stepWarp(dancer.stepTimes, span) };
     const inLoop = ((state.display % span) + span) % span;
     dancer.position = Math.floor(state.display / span) + dancer.warp.at(inLoop);
-    showFrame(dancer);
+    if (state.dance === 'resting') {
+      showFrame(dancer, breathFrame(dancer, now));
+    } else {
+      dancer.restFrame = null;
+      showFrame(dancer);
+    }
   }
 
   if (playing || state.booting) {
