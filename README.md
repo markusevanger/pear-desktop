@@ -8,7 +8,7 @@ Custom versjon av YT music desktop client. I utgangspunktet bare CSS endringer m
 
 | Boot | Navigation |
 | :---: | :---: |
-| <img src=".github/readme/boot.gif" width="400" alt="Boot animation"> | <img src=".github/readme/navigation.gif" width="400" alt="Opening an album: the cover morphs into the page"> |
+| <img src=".github/readme/boot-full.gif" width="400" alt="Boot animation"> | <img src=".github/readme/navigation.gif" width="400" alt="Opening an album: the cover morphs into the page"> |
 
 <img src=".github/readme/album.jpg" width="810" alt="Album page with the theme and dancers">
 
