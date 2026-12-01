@@ -4,7 +4,13 @@ Custom versjon av YT music desktop client. I utgangspunktet bare CSS endringer m
 
 <div align="center">
 
-<img src=".github/readme/rat.gif" height="120" alt="Dancing rat"> <img src=".github/readme/goose.gif" height="120" alt="Dancing goose">
+<img src=".github/readme/rat.gif" height="120" alt="Dancing rat"> <img src=".github/readme/goose.gif" height="120" alt="Dancing goose"> <img src=".github/readme/cow.gif" height="120" alt="Dancing cow"> <img src=".github/readme/dog.gif" height="120" alt="Dancing dog"> <img src=".github/readme/kitten.gif" height="120" alt="Dancing kitten"> <img src=".github/readme/chonk.gif" height="120" alt="Dancing cat"> <img src=".github/readme/cat.gif" height="120" alt="Dancing cat in a hat">
+
+| Boot | Navigation |
+| :---: | :---: |
+| <img src=".github/readme/boot.gif" width="400" alt="Boot animation"> | <img src=".github/readme/navigation.gif" width="400" alt="Opening an album: the cover morphs into the page"> |
+
+<img src=".github/readme/album.jpg" width="810" alt="Album page with the theme and dancers">
 
 # :pear: Pear Desktop
 
