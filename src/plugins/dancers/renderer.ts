@@ -1,6 +1,7 @@
 import { createRenderer } from '@/utils';
 
 import { BeatTracker, beatsPerLoop, frameAt, nextState, stepWarp, TempoLock, type DanceState } from './beat';
+import { beatPeriod, beatPosition, dpBeats, Envelope, fitPhase, gridBeats, PhaseLock, RATE } from './grid';
 
 import type { DancerManifest, DancersConfig } from './types';
 import type { RendererContext } from '@/types/contexts';
@@ -12,6 +13,11 @@ import type { RendererContext } from '@/types/contexts';
 const BASS_LOW_HZ = 40;
 const BASS_HIGH_HZ = 160;
 const IDLE_POLL_MS = 500;
+
+// The song being played: its onset envelope (for the live grid and, once heard, the
+// whole-song beats) and learned beat times if it was heard before.
+type Song = { id: string | null; env: Envelope; beats: number[] | null; period: number; duration: number; finalized: boolean };
+const newSong = (): Song => ({ id: null, env: new Envelope(), beats: null, period: 0, duration: 0, finalized: false });
 
 type Dancer = {
   manifest: DancerManifest;
@@ -44,8 +50,18 @@ const state = {
   songBpm: null as number | null,
   silentSince: 0,
   booting: false,
-  groupBeats: 0,
+  /** The group's beat count as shown (fractional). Follows the beat source; see `follow`. */
+  display: 0,
+  /** Whole beats added to the source's count so a source change moves the dancers <= 1/2 beat. */
+  offset: 0,
+  beatSource: 'free' as 'free' | 'grid' | 'learned',
   tempoLock: new TempoLock(),
+  phaseLock: new PhaseLock(),
+  lastFit: 0,
+  prevEnergy: 0,
+  /** media time - AudioContext time, smoothed (the song's clock, derived from the audio clock). */
+  mediaOffset: null as number | null,
+  song: null as Song | null,
   lastSrc: '',
   lastTick: 0,
   lastReadout: 0,
@@ -175,6 +191,70 @@ const loadSheet = async (dancer: Dancer) => {
   dancer.el.style.backgroundImage = `url("${dancer.url}")`;
 };
 
+// The song's clock, as heard. video.currentTime is coarse and jittery, so the media position
+// is tied to the smooth audio clock (offset re-fitted slowly, reset on seek/pause), and the
+// output timestamp accounts for the audio output delay (speakers, Bluetooth).
+const audioContext = () => (state.analyser?.context as AudioContext | undefined) ?? null;
+const syncClock = () => {
+  const v = video();
+  const ctx = audioContext();
+  if (!v || !ctx) return;
+  const sample = v.currentTime - ctx.currentTime;
+  if (state.mediaOffset === null || Math.abs(sample - state.mediaOffset) > 0.25) state.mediaOffset = sample;
+  else state.mediaOffset += (sample - state.mediaOffset) * 0.02;
+};
+/** Media time of the audio entering the graph now (what the analyser sees). */
+const mediaNow = () => {
+  const ctx = audioContext();
+  return ctx && state.mediaOffset !== null ? state.mediaOffset + ctx.currentTime : null;
+};
+/** Media time of the audio coming out of the speakers now. */
+const heardNow = () => {
+  const ctx = audioContext();
+  if (!ctx || state.mediaOffset === null) return null;
+  const out = ctx.getOutputTimestamp?.();
+  if (out?.contextTime && out.performanceTime) {
+    return state.mediaOffset + out.contextTime + (performance.now() - out.performanceTime) / 1000;
+  }
+  return state.mediaOffset + ctx.currentTime - (ctx.outputLatency || 0) - (ctx.baseLatency || 0);
+};
+
+// Learned beats per song, small (ms ints), in localStorage; oldest dropped past the cap.
+const BEATS_KEY = 'pear-dancers-beats:';
+const BEATS_INDEX = 'pear-dancers-beats-index';
+const BEATS_MAX = 400;
+const MIN_COVERAGE = 0.85; // share of a song that must have been heard to learn its beats
+const loadBeats = (id: string): number[] | null => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BEATS_KEY + id) ?? 'null') as number[] | null;
+    return raw?.length ? raw.map((ms) => ms / 1000) : null;
+  } catch {
+    return null;
+  }
+};
+const saveBeats = (id: string, beats: number[]) => {
+  try {
+    localStorage.setItem(BEATS_KEY + id, JSON.stringify(beats.map((b) => Math.round(b * 1000))));
+    const index = (JSON.parse(localStorage.getItem(BEATS_INDEX) ?? '[]') as string[]).filter((x) => x !== id);
+    index.push(id);
+    for (const old of index.splice(0, Math.max(0, index.length - BEATS_MAX))) localStorage.removeItem(BEATS_KEY + old);
+    localStorage.setItem(BEATS_INDEX, JSON.stringify(index));
+  } catch {
+    // Storage full or unavailable: the live grid still works.
+  }
+};
+const videoId = () =>
+  (document.querySelector('#movie_player') as (Element & { getVideoData?: () => { video_id?: string } }) | null)
+    ?.getVideoData?.()?.video_id || null;
+
+// Heard (almost) all of a song at a locked tempo: learn its beats for next time.
+const learnSong = (song: Song) => {
+  if (song.finalized || song.beats || !song.id || !song.duration || !state.songBpm) return;
+  if (song.env.coverage(song.duration) < MIN_COVERAGE) return;
+  song.finalized = true;
+  saveBeats(song.id, dpBeats(song.env.data, Math.floor(song.duration * RATE), 60 / state.songBpm));
+};
+
 // Bass energy as linear power. The analyser's byte/dB data is log-compressed: over sustained
 // bass a kick only nudges it ~10%, which drowns kicks. In linear power a kick is a big jump.
 const bassEnergy = () => {
@@ -271,6 +351,42 @@ const showFrame = (dancer: Dancer) => {
   dancer.el.style.backgroundPosition = `-${x}px -${y}px`;
 };
 
+// Where the beats are, in order of trust: the song's learned beats, else the live grid (locked
+// tempo + long-window phase), else nothing (free-running at a steady tempo).
+const FIT_EVERY_MS = 500;
+const beatSource = (now: number) => {
+  const song = state.song;
+  const heard = heardNow();
+  if (!song || heard === null) return null;
+  if (song.beats) return { source: 'learned' as const, beats: beatPosition(song.beats, heard, song.period), bpm: 60 / song.period };
+  if (!state.songBpm) return null;
+  const period = 60 / state.songBpm;
+  const media = mediaNow();
+  if (media !== null && now - state.lastFit > FIT_EVERY_MS && state.tracker.confidence > 0.6) {
+    state.lastFit = now;
+    state.phaseLock.update(now / 1000, period, fitPhase(song.env.data, media, period));
+  }
+  const grid = state.phaseLock.grid;
+  return grid ? { source: 'grid' as const, beats: gridBeats(grid, heard), bpm: 60 / grid.period } : null;
+};
+
+// The shown count follows the source exactly, plus a whole number of beats chosen so that when
+// the source changes (tempo lock, phase change, seek, resume) the dancers move at most half a
+// beat, once. With no source it just counts on at a steady tempo.
+const follow = (source: number | null, bpm: number, dt: number) => {
+  const expected = state.display + (bpm / 60) * dt;
+  if (source === null) {
+    state.display = expected;
+    return;
+  }
+  let shown = source + state.offset;
+  if (Math.abs(shown - expected) > 0.5) {
+    state.offset = Math.round(expected - source);
+    shown = source + state.offset;
+  }
+  state.display = shown;
+};
+
 // Each dancer keeps its own position and only changes speed (and gets nudged onto the beat),
 // so switching between states never makes it jump frames.
 //   dancing   music playing: one constant speed per song (TempoLock), switched instantly
@@ -282,7 +398,22 @@ const tick = (now: number) => {
   const dt = state.lastTick ? Math.min(0.1, (now - state.lastTick) / 1000) : 0;
   state.lastTick = now;
   const playing = video()?.paused === false;
-  state.tracker.update(now / 1000, playing ? bassEnergy() : 0, playing);
+  const energy = playing ? bassEnergy() : 0;
+  state.tracker.update(now / 1000, energy, playing);
+  const song = state.song;
+  if (playing && song) {
+    syncClock();
+    const media = mediaNow();
+    if (media !== null) song.env.add(media, Math.max(0, energy - state.prevEnergy));
+    song.duration = video()?.duration || song.duration;
+    if (!song.id && now - state.lastReadout > 400) {
+      song.id = videoId();
+      song.beats = song.id ? loadBeats(song.id) : null;
+      song.period = song.beats ? beatPeriod(song.beats) : 0;
+    }
+    if (media !== null && song.duration && media > song.duration - 1.5) learnSong(song);
+  }
+  state.prevEnergy = energy;
   // Silence only counts after it has lasted a while.
   if (playing && state.tracker.silent) state.silentSince ||= now;
   else state.silentSince = 0;
@@ -300,6 +431,7 @@ const tick = (now: number) => {
   if (now - state.lastReadout > 500) {
     state.lastReadout = now;
     Object.assign(el.dataset, {
+      source: state.beatSource,
       bpm: String(Math.round(state.tracker.bpm)),
       songBpm: state.songBpm === null ? 'unlocked' : String(Math.round(state.songBpm)),
       confidence: state.tracker.confidence.toFixed(2),
@@ -309,17 +441,18 @@ const tick = (now: number) => {
   }
 
   // One shared beat count for the whole group; each dancer's detected steps are snapped to its
-  // beats (stepWarp), so everyone lands their steps on the same beats. It runs at the locked song
-  // tempo, or a neutral 120 BPM until the tempo locks, and stands still when resting/paused.
-  const groupBpm = state.songBpm ?? NEUTRAL_BPM;
-  // Steady count, never snapped: snapping it onto the tracker's beat phase made visible
-  // frame jumps and often landed off the beat (the phase guess wobbles on real music).
-  if (state.dance === 'dancing') state.groupBeats += (groupBpm / 60) * dt;
+  // beats (stepWarp), so everyone lands their steps on the same beats. It stands still when
+  // resting/paused.
+  const beat = playing && !state.booting ? beatSource(now) : null;
+  state.beatSource = beat?.source ?? 'free';
+  const groupBpm = beat?.bpm ?? state.songBpm ?? NEUTRAL_BPM;
+  if (state.dance === 'dancing') follow(beat?.beats ?? null, groupBpm, dt);
   for (const dancer of state.dancers.values()) {
     // Steps land on the shared beats: beat-within-loop -> loop time via the step warp.
     const span = beatsPerLoop(dancer.loopSeconds, groupBpm);
     if (dancer.warp?.span !== span) dancer.warp = { span, at: stepWarp(dancer.stepTimes, span) };
-    dancer.position = Math.floor(state.groupBeats / span) + dancer.warp.at(state.groupBeats % span);
+    const inLoop = ((state.display % span) + span) % span;
+    dancer.position = Math.floor(state.display / span) + dancer.warp.at(inLoop);
     showFrame(dancer);
   }
 
@@ -354,9 +487,13 @@ const onAudioCanPlay = (e: CustomEvent<Compressor>) => {
   const src = video()?.src ?? '';
   if (src !== state.lastSrc) {
     state.lastSrc = src;
+    if (state.song) learnSong(state.song); // skipped to the next one near the end
+    state.song = newSong();
     state.tracker.reset();
     state.tempoLock.reset();
+    state.phaseLock.reset();
     state.songBpm = null;
+    state.mediaOffset = null;
   }
   startLoop();
 };
