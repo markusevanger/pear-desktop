@@ -1,6 +1,6 @@
 // A song's vibe from our own audio analysis (no lookups): how bright, punchy and busy it is,
-// and how steady its beat. Thresholds calibrated on a dozen songs per vibe by ear; rough on
-// purpose: it only decides which dancers come out. Pure (no DOM).
+// and how steady its beat. Thresholds tuned on the in-app meter (20 samples/s) over 13 songs
+// labelled by ear; rough on purpose: it only decides which dancers come out. Pure (no DOM).
 
 import type { DancerManifest } from './types';
 
@@ -19,10 +19,10 @@ export type VibeStats = {
 };
 
 export const classify = ({ punch, bright, hits, periodicity }: VibeStats): Vibe => {
-  if (punch < 1.6 && (bright < -40 || hits < 1)) return 'ambient';
-  const energy = (bright + 30) / 10 + (punch - 1.8) * 3 + (hits - 3.5) / 2 + (periodicity > 0.4 ? 0.5 : 0);
-  if (energy < 0.8) return 'chill';
-  return energy < 2.8 ? 'groove' : 'hype';
+  if (punch < 2.4 || hits < 0.15) return 'ambient'; // soft, or hardly any hits
+  if (bright > -20 || punch > 4.9) return 'hype'; // very bright, or very hard-hitting
+  if (periodicity >= 0.3) return 'groove'; // steady dance beat
+  return bright < -27 ? 'chill' : 'groove'; // dark and mellow vs the rest
 };
 
 const FLOOR_DB = -140;

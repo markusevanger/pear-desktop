@@ -75,6 +75,7 @@ const state = {
   phaseLock: new PhaseLock(),
   lastFit: 0,
   lastVibe: 0,
+  lastIdCheck: 0,
   /** The vibe the shown dancers were picked for (kept until the next song's vibe is known). */
   shownVibe: null as Vibe | null,
   prevEnergy: 0,
@@ -267,6 +268,17 @@ const videoId = () =>
   (document.querySelector('#movie_player') as (Element & { getVideoData?: () => { video_id?: string } }) | null)
     ?.getVideoData?.()?.video_id || null;
 
+// A new song: fresh envelope, tempo, grid and vibe measurement.
+const startSong = () => {
+  if (state.song) learnSong(state.song); // skipped to the next one near the end
+  state.song = newSong();
+  state.tracker.reset();
+  state.tempoLock.reset();
+  state.phaseLock.reset();
+  state.songBpm = null;
+  state.mediaOffset = null;
+};
+
 // Heard (almost) all of a song at a locked tempo: learn its beats for next time.
 const learnSong = (song: Song) => {
   if (song.finalized || song.beats || !song.id || !song.duration || !state.songBpm) return;
@@ -276,7 +288,7 @@ const learnSong = (song: Song) => {
 };
 
 // Song vibes, remembered per song so replays pick their dancers right away.
-const VIBES_KEY = 'pear-dancers-vibes';
+const VIBES_KEY = 'pear-dancers-vibes-v2'; // v2: thresholds retuned (v1 rated nearly everything hype)
 const VIBES_MAX = 1000;
 const loadVibe = (id: string): Vibe | null => {
   try {
@@ -463,13 +475,19 @@ const tick = (now: number) => {
   const playing = video()?.paused === false;
   const energy = playing ? bassEnergy() : 0;
   state.tracker.update(now / 1000, energy, playing);
+  // Song changes are spotted by video id: YTM often keeps the same <video> src across tracks.
+  if (playing && now - state.lastIdCheck > 500) {
+    state.lastIdCheck = now;
+    const id = videoId();
+    if (id && state.song?.id && id !== state.song.id) startSong();
+  }
   const song = state.song;
   if (playing && song) {
     syncClock();
     const media = mediaNow();
     if (media !== null) song.env.add(media, Math.max(0, energy - state.prevEnergy));
     song.duration = video()?.duration || song.duration;
-    if (!song.id && now - state.lastReadout > 400) {
+    if (!song.id) {
       song.id = videoId();
       song.beats = song.id ? loadBeats(song.id) : null;
       song.period = song.beats ? beatPeriod(song.beats) : 0;
@@ -517,6 +535,7 @@ const tick = (now: number) => {
     Object.assign(el.dataset, {
       source: state.beatSource,
       vibe: state.song?.vibe ?? 'unknown',
+      vibeStats: state.song ? Object.values(state.song.meter.stats()).map((x) => x.toFixed(2)).join(' ') : '',
       bpm: String(Math.round(state.tracker.bpm)),
       songBpm: state.songBpm === null ? 'unlocked' : String(Math.round(state.songBpm)),
       confidence: state.tracker.confidence.toFixed(2),
@@ -577,13 +596,7 @@ const onAudioCanPlay = (e: CustomEvent<Compressor>) => {
   const src = video()?.src ?? '';
   if (src !== state.lastSrc) {
     state.lastSrc = src;
-    if (state.song) learnSong(state.song); // skipped to the next one near the end
-    state.song = newSong();
-    state.tracker.reset();
-    state.tempoLock.reset();
-    state.phaseLock.reset();
-    state.songBpm = null;
-    state.mediaOffset = null;
+    startSong();
   }
   startLoop();
 };
