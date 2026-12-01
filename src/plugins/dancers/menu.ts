@@ -51,6 +51,14 @@ export const menu = async (
     })),
     ...(dancers.length ? [{ type: 'separator' as const }] : []),
     {
+      label: t('plugins.dancers.menu.one-at-a-time'),
+      type: 'checkbox' as const,
+      checked: config.oneAtATime,
+      click(item: { checked: boolean }) {
+        ctx.setConfig({ oneAtATime: item.checked });
+      },
+    },
+    {
       label: t('plugins.dancers.menu.auto-vibe'),
       type: 'checkbox' as const,
       checked: config.autoVibe,

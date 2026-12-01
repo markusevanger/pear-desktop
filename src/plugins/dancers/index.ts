@@ -18,6 +18,7 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
     enabled: false,
     active: [],
     autoVibe: false,
+    oneAtATime: false,
     vibes: {},
     size: 80,
     positions: {},

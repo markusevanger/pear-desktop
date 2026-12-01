@@ -465,6 +465,7 @@
       "menu": {
         "auto-vibe": "Auto pick by vibe",
         "check-all": "Check all",
+        "one-at-a-time": "One at a time",
         "open-folder": "Open dancers folder",
         "reset-positions": "Reset positions",
         "size": "Size",

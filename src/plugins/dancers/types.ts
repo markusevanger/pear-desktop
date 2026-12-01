@@ -4,6 +4,8 @@ export type DancersConfig = {
   enabled: boolean;
   /** Names of the dancers that are switched on (files in the dancers folder). */
   active: string[];
+  /** Only one dancer out at a time: a different one per song (from the vibe matches if auto). */
+  oneAtATime: boolean;
   /** Only bring out the dancers whose vibe matches the song's (measured from the audio). */
   autoVibe: boolean;
   /** Per dancer: the vibes it comes out for (empty = all). Absent = its own, from how fast it steps. */

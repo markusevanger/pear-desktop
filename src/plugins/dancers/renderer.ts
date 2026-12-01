@@ -78,6 +78,8 @@ const state = {
   lastIdCheck: 0,
   /** The vibe the shown dancers were picked for (kept until the next song's vibe is known). */
   shownVibe: null as Vibe | null,
+  /** Song id the one-at-a-time dancer was picked for. */
+  shownFor: null as string | null,
   prevEnergy: 0,
   /** media time - AudioContext time, smoothed (the song's clock, derived from the audio clock). */
   mediaOffset: null as number | null,
@@ -311,14 +313,28 @@ const saveVibe = (id: string, vibe: Vibe) => {
 };
 
 // Auto pick by vibe: only dancers matching the song's vibe are out (CSS fades the others).
-const applyVibe = () => {
-  const vibe = state.song?.vibe ?? state.shownVibe;
+// One at a time: the song's dancer is fixed by its id (same dancer on replays, varies by song).
+const hash = (text: string) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+const applyVibe = (fromMenu = false) => {
+  const config = state.config;
+  const song = state.song;
+  // With auto pick on, keep the current line-up until the new song's vibe is known.
+  if (!fromMenu && config?.autoVibe && song && !song.vibe && state.shownVibe) return;
+  const vibe = song?.vibe ?? state.shownVibe;
   state.shownVibe = vibe;
   const dancers = [...state.dancers.values()];
-  const picked = new Set(
-    state.config?.autoVibe ? pickForVibe(dancers.map((d) => d.manifest), vibe, state.config.vibes).map((m) => m.name) : dancers.map((d) => d.manifest.name),
-  );
-  for (const d of dancers) d.el.classList.toggle('off-vibe', !picked.has(d.manifest.name));
+  const manifests = dancers.map((d) => d.manifest);
+  let picked = config?.autoVibe ? pickForVibe(manifests, vibe, config.vibes) : manifests;
+  if (config?.oneAtATime && picked.length > 1) {
+    const key = song?.id ?? state.shownFor;
+    if (!key) picked = picked.slice(0, 1);
+    else {
+      state.shownFor = key;
+      picked = [picked[hash(key) % picked.length]];
+    }
+  }
+  const names = new Set(picked.map((m) => m.name));
+  for (const d of dancers) d.el.classList.toggle('off-vibe', !names.has(d.manifest.name));
 };
 
 // Bass energy as linear power. The analyser's byte/dB data is log-compressed: over sustained
@@ -489,6 +505,7 @@ const tick = (now: number) => {
     song.duration = video()?.duration || song.duration;
     if (!song.id) {
       song.id = videoId();
+      if (song.id && !state.config?.autoVibe) applyVibe(); // one at a time: new song, new dancer
       song.beats = song.id ? loadBeats(song.id) : null;
       song.period = song.beats ? beatPeriod(song.beats) : 0;
       const known = song.id ? loadVibe(song.id) : null;
@@ -611,14 +628,14 @@ export const renderer = createRenderer<object, DancersConfig>({
     if (window.peardAudio) onAudioCanPlay(new CustomEvent('peard:audio-can-play', { detail: window.peardAudio }));
     window.addEventListener('resize', onResize, { passive: true });
     await syncDancers();
-    applyVibe();
+    applyVibe(true);
     bootIntro();
     startLoop();
   },
   async onConfigChange(config) {
     state.config = config;
     await syncDancers();
-    applyVibe();
+    applyVibe(true); // menu change: apply now
     startLoop();
   },
   stop() {
