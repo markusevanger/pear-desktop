@@ -52,6 +52,8 @@ type Origin = { rect: DOMRect; src: string; radius: string; at: number; stale: S
 
 const state = {
   pending: false,
+  /** The pending navigation is back/forward: it slides in instead of the staggered entrance. */
+  back: false,
   giveUp: 0,
   lastFinish: 0,
   navAt: 0,
@@ -258,6 +260,25 @@ const handOff = (ghost: HTMLImageElement, target: HTMLImageElement) => {
   state.frame = requestAnimationFrame(pin);
 };
 
+// Back/forward: one quick slide of the whole page in from the left (like a native back),
+// not the staggered entrance. Animates the page's children, never the page element itself.
+const BACK_MS = 260;
+const slideBack = () => {
+  state.pending = false;
+  clearTimeout(state.giveUp);
+  requestAnimationFrame(() => {
+    for (const child of visiblePage()?.children ?? []) {
+      child.animate(
+        [
+          { opacity: 0, transform: 'translateX(-32px)' },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration: BACK_MS, easing: EASE_GEORG },
+      );
+    }
+  });
+};
+
 // Plain transition for navigations without a clicked cover.
 const playPlain = () => {
   state.pending = false;
@@ -272,7 +293,7 @@ const playPlain = () => {
 // Either may arrive before or after the URL change, so both orders are handled.
 const onFinished = () => {
   state.lastFinish = performance.now();
-  if (state.pending) playPlain();
+  if (state.pending) (state.back ? slideBack : playPlain)();
 };
 
 const onEntryChange = (event: Event) => {
@@ -286,6 +307,7 @@ const onEntryChange = (event: Event) => {
   // /watch is the player page: opening/closing it or changing songs isn't a page change.
   if (prefersReducedMotion() || isWatch(to) || isWatch(from)) return dropGhost(false);
 
+  state.back = (event as Event & { navigationType?: string }).navigationType === 'traverse';
   const finishedJustBefore = performance.now() - state.lastFinish < 300;
   state.navAt = finishedJustBefore ? state.lastFinish - 1 : performance.now();
   if (origin) {
@@ -293,10 +315,18 @@ const onEntryChange = (event: Event) => {
     flyWhenReady(origin);
     return;
   }
-  if (finishedJustBefore) return playPlain();
+  if (finishedJustBefore) return (state.back ? slideBack : playPlain)();
   state.pending = true;
   clearTimeout(state.giveUp);
   state.giveUp = window.setTimeout(() => (state.pending = false), GIVE_UP_MS);
+  // Back/forward: YTM restores the page from memory and sends no "finished" signal, so
+  // slide it in once it's on screen (unless its loading bar says it's fetching after all).
+  if (state.back) {
+    requestAnimationFrame(() => {
+      const loading = document.querySelector('yt-page-navigation-progress:not([hidden])');
+      if (state.pending && !loading) slideBack();
+    });
+  }
 };
 
 const cardImage = (el: Element | null) => {
