@@ -463,11 +463,19 @@
     "dancers": {
       "description": "Dancing animals above the player bar that dance to the beat. Add your own spritesheets to the dancers folder",
       "menu": {
+        "auto-vibe": "Auto pick by vibe",
         "check-all": "Check all",
         "open-folder": "Open dancers folder",
         "reset-positions": "Reset positions",
         "size": "Size",
-        "uncheck-all": "Uncheck all"
+        "uncheck-all": "Uncheck all",
+        "vibe": {
+          "ambient": "Ambient",
+          "chill": "Chill",
+          "groove": "Groove",
+          "hype": "Hype"
+        },
+        "vibes": "Dancer vibes"
       },
       "name": "Dancers"
     },

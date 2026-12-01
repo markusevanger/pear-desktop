@@ -5,6 +5,7 @@ import { shell } from 'electron';
 import { t } from '@/i18n';
 
 import { dancersFolder, listDancers } from './backend';
+import { VIBES, vibesOf } from './vibe';
 
 import type { DancersConfig } from './types';
 import type { MenuContext } from '@/types/contexts';
@@ -49,6 +50,34 @@ export const menu = async (
       },
     })),
     ...(dancers.length ? [{ type: 'separator' as const }] : []),
+    {
+      label: t('plugins.dancers.menu.auto-vibe'),
+      type: 'checkbox' as const,
+      checked: config.autoVibe,
+      click(item: { checked: boolean }) {
+        ctx.setConfig({ autoVibe: item.checked });
+      },
+    },
+    // Per dancer, the vibes it comes out for (pre-ticked: its own, from how fast it steps).
+    {
+      label: t('plugins.dancers.menu.vibes'),
+      submenu: dancers.map((dancer) => ({
+        label: dancer.name,
+        submenu: VIBES.map((vibe) => ({
+          label: t(`plugins.dancers.menu.vibe.${vibe}`),
+          type: 'checkbox' as const,
+          checked: vibesOf(dancer, config.vibes).includes(vibe),
+          async click(item: { checked: boolean }) {
+            const fresh = await ctx.getConfig();
+            const vibes = new Set(vibesOf(dancer, fresh.vibes));
+            if (item.checked) vibes.add(vibe);
+            else vibes.delete(vibe);
+            await ctx.setConfig({ vibes: { ...fresh.vibes, [dancer.name]: [...vibes] } });
+          },
+        })),
+      })),
+    },
+    { type: 'separator' as const },
     {
       label: t('plugins.dancers.menu.size'),
       submenu: SIZES.map((size) => ({

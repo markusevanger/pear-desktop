@@ -1,7 +1,13 @@
+import type { Vibe } from './vibe';
+
 export type DancersConfig = {
   enabled: boolean;
   /** Names of the dancers that are switched on (files in the dancers folder). */
   active: string[];
+  /** Only bring out the dancers whose vibe matches the song's (measured from the audio). */
+  autoVibe: boolean;
+  /** Per dancer: the vibes it comes out for (empty = all). Absent = its own, from how fast it steps. */
+  vibes: Record<string, Vibe[]>;
   /** Display height in CSS px. */
   size: number;
   /** Where dancers were dragged to, as fractions of the window (0..1). Absent = default row. */

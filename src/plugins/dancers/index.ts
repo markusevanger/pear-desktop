@@ -17,6 +17,8 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
   config: {
     enabled: false,
     active: [],
+    autoVibe: false,
+    vibes: {},
     size: 80,
     positions: {},
   },
@@ -48,7 +50,10 @@ export default createPlugin<typeof backend, unknown, typeof renderer, DancersCon
      /* Boot intro: above the boot screen (which sits one layer lower) until they've landed. */
      .pear-dancers.booting { z-index: 2147483647; }
      /* Paused: dancers freeze where they are, grey out and snooze. */
-     .pear-dancer { transition: filter 400ms ease, opacity 400ms ease; }
+     .pear-dancer { transition: filter 400ms ease, opacity 400ms ease, display 400ms allow-discrete; }
+     /* Auto pick by vibe: dancers not matching the song's vibe step off (fade), and back on. */
+     .pear-dancer.off-vibe { opacity: 0; display: none; }
+     @starting-style { .pear-dancer { opacity: 0; } }
      .pear-dancers[data-state='paused'] .pear-dancer {
        filter: grayscale(0.85) brightness(0.7);
        opacity: 0.85;

@@ -2,6 +2,7 @@ import { createRenderer } from '@/utils';
 
 import { BeatTracker, beatsPerLoop, frameAt, nextState, stepWarp, TempoLock, type DanceState } from './beat';
 import { beatPeriod, beatPosition, dpBeats, Envelope, fitPhase, gridBeats, PhaseLock, RATE } from './grid';
+import { pickForVibe, VibeMeter, type Vibe } from './vibe';
 
 import type { DancerManifest, DancersConfig } from './types';
 import type { RendererContext } from '@/types/contexts';
@@ -16,8 +17,21 @@ const IDLE_POLL_MS = 500;
 
 // The song being played: its onset envelope (for the live grid and, once heard, the
 // whole-song beats) and learned beat times if it was heard before.
-type Song = { id: string | null; env: Envelope; beats: number[] | null; period: number; duration: number; finalized: boolean };
-const newSong = (): Song => ({ id: null, env: new Envelope(), beats: null, period: 0, duration: 0, finalized: false });
+type Song = {
+  id: string | null;
+  env: Envelope;
+  beats: number[] | null;
+  period: number;
+  duration: number;
+  finalized: boolean;
+  meter: VibeMeter;
+  vibe: Vibe | null;
+  vibeSettled: boolean;
+};
+const newSong = (): Song => ({
+  id: null, env: new Envelope(), beats: null, period: 0, duration: 0, finalized: false,
+  meter: new VibeMeter(), vibe: null, vibeSettled: false,
+});
 
 type Dancer = {
   manifest: DancerManifest;
@@ -60,6 +74,9 @@ const state = {
   tempoLock: new TempoLock(),
   phaseLock: new PhaseLock(),
   lastFit: 0,
+  lastVibe: 0,
+  /** The vibe the shown dancers were picked for (kept until the next song's vibe is known). */
+  shownVibe: null as Vibe | null,
   prevEnergy: 0,
   /** media time - AudioContext time, smoothed (the song's clock, derived from the audio clock). */
   mediaOffset: null as number | null,
@@ -258,6 +275,40 @@ const learnSong = (song: Song) => {
   saveBeats(song.id, dpBeats(song.env.data, Math.floor(song.duration * RATE), 60 / state.songBpm));
 };
 
+// Song vibes, remembered per song so replays pick their dancers right away.
+const VIBES_KEY = 'pear-dancers-vibes';
+const VIBES_MAX = 1000;
+const loadVibe = (id: string): Vibe | null => {
+  try {
+    return (JSON.parse(localStorage.getItem(VIBES_KEY) ?? '{}') as Record<string, Vibe>)[id] ?? null;
+  } catch {
+    return null;
+  }
+};
+const saveVibe = (id: string, vibe: Vibe) => {
+  try {
+    const all = JSON.parse(localStorage.getItem(VIBES_KEY) ?? '{}') as Record<string, Vibe>;
+    delete all[id];
+    all[id] = vibe; // newest last; oldest dropped past the cap
+    const ids = Object.keys(all);
+    for (const old of ids.slice(0, Math.max(0, ids.length - VIBES_MAX))) delete all[old];
+    localStorage.setItem(VIBES_KEY, JSON.stringify(all));
+  } catch {
+    // Storage unavailable: it's measured again next time.
+  }
+};
+
+// Auto pick by vibe: only dancers matching the song's vibe are out (CSS fades the others).
+const applyVibe = () => {
+  const vibe = state.song?.vibe ?? state.shownVibe;
+  state.shownVibe = vibe;
+  const dancers = [...state.dancers.values()];
+  const picked = new Set(
+    state.config?.autoVibe ? pickForVibe(dancers.map((d) => d.manifest), vibe, state.config.vibes).map((m) => m.name) : dancers.map((d) => d.manifest.name),
+  );
+  for (const d of dancers) d.el.classList.toggle('off-vibe', !picked.has(d.manifest.name));
+};
+
 // Bass energy as linear power. The analyser's byte/dB data is log-compressed: over sustained
 // bass a kick only nudges it ~10%, which drowns kicks. In linear power a kick is a big jump.
 const bassEnergy = () => {
@@ -422,8 +473,29 @@ const tick = (now: number) => {
       song.id = videoId();
       song.beats = song.id ? loadBeats(song.id) : null;
       song.period = song.beats ? beatPeriod(song.beats) : 0;
+      const known = song.id ? loadVibe(song.id) : null;
+      if (known) {
+        song.vibe = known;
+        song.vibeSettled = true;
+        applyVibe();
+      }
     }
     if (media !== null && song.duration && media > song.duration - 1.5) learnSong(song);
+    // Vibe: measured ~20 times a second until it settles (bins were just filled by bassEnergy).
+    if (!song.vibeSettled && state.bins && state.analyser && now - state.lastVibe >= 50) {
+      const elapsed = state.lastVibe ? Math.min(0.2, (now - state.lastVibe) / 1000) : 0;
+      state.lastVibe = now;
+      song.meter.add(state.bins, state.analyser.context.sampleRate / 2 / state.bins.length, state.tracker.periodicity, elapsed);
+      const measured = song.meter.vibe();
+      if (measured && measured.vibe !== song.vibe) {
+        song.vibe = measured.vibe;
+        applyVibe();
+      }
+      if (measured?.settled && song.id) {
+        song.vibeSettled = true;
+        saveVibe(song.id, measured.vibe);
+      }
+    }
   }
   state.prevEnergy = energy;
   // Silence only counts after it has lasted a while.
@@ -444,6 +516,7 @@ const tick = (now: number) => {
     state.lastReadout = now;
     Object.assign(el.dataset, {
       source: state.beatSource,
+      vibe: state.song?.vibe ?? 'unknown',
       bpm: String(Math.round(state.tracker.bpm)),
       songBpm: state.songBpm === null ? 'unlocked' : String(Math.round(state.songBpm)),
       confidence: state.tracker.confidence.toFixed(2),
@@ -525,12 +598,14 @@ export const renderer = createRenderer<object, DancersConfig>({
     if (window.peardAudio) onAudioCanPlay(new CustomEvent('peard:audio-can-play', { detail: window.peardAudio }));
     window.addEventListener('resize', onResize, { passive: true });
     await syncDancers();
+    applyVibe();
     bootIntro();
     startLoop();
   },
   async onConfigChange(config) {
     state.config = config;
     await syncDancers();
+    applyVibe();
     startLoop();
   },
   stop() {
